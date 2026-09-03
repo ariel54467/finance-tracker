@@ -1,5 +1,6 @@
 import { formatMoney } from './currency'
-import { expenseByCategory, summarize } from './finance'
+import { expenseByCategory, summarize, txDate } from './finance'
+import { inRange } from './dates'
 
 // Calendar-month range, `offset` months from the reference date (0 = current).
 export function monthRange(offset = 0, ref = new Date()) {
@@ -59,12 +60,10 @@ export function savingsProgress(currency, transactions, target, ref = new Date()
 // `categoryBudgets` is a map of { [categoryId]: amount }.
 export function categoryBudgetStatus(currency, transactions, categories, categoryBudgets, ref = new Date()) {
   const range = monthRange(0, ref)
-  const spend = expenseByCategory(currency, transactions, categories, range)
   const spentById = new Map()
   for (const tx of transactions) {
     if (tx.type !== 'expense' || tx.currency !== currency) continue
-    const d = tx.date?.toDate ? tx.date.toDate() : new Date(tx.date)
-    if (d < range.start || d > range.end) continue
+    if (!inRange(txDate(tx), range)) continue
     spentById.set(tx.categoryId, (spentById.get(tx.categoryId) || 0) + (Number(tx.amount) || 0))
   }
   return categories
@@ -80,7 +79,7 @@ export function categoryBudgetStatus(currency, transactions, categories, categor
         pct: Math.min(pct, 999),
         over: spent > budget,
         near: spent <= budget && pct >= 80,
-        color: spend.find((s) => s.name.includes(c.name))?.color || c.color,
+        color: c.color,
       }
     })
     .sort((a, b) => b.pct - a.pct)

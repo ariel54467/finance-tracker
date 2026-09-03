@@ -1,0 +1,283 @@
+import { describe, expect, it } from 'vitest'
+import {
+  accountBalance,
+  balanceOverTime,
+  expenseByCategory,
+  summarize,
+  totalBalance,
+  trendData,
+  txDate,
+} from './finance'
+
+// Two IDR accounts and one NTD account, so exchange legs cross a currency boundary.
+const ACCOUNTS = [
+  { id: 'idr-cash', currency: 'IDR', name: 'Cash IDR' },
+  { id: 'idr-bank', currency: 'IDR', name: 'Bank IDR' },
+  { id: 'ntd-cash', currency: 'NTD', name: 'Cash NTD' },
+]
+
+const CATEGORIES = [
+  { id: 'food', name: 'Food', kind: 'expense', color: '#e06a6a', emoji: '🍔' },
+  { id: 'rent', name: 'Rent', kind: 'expense', color: '#3b6fd4', emoji: '🏠' },
+  { id: 'salary', name: 'Salary', kind: 'income', color: '#2fa97a', emoji: '💰' },
+]
+
+const d = (iso) => new Date(iso)
+
+describe('txDate', () => {
+  it('passes a Date through unchanged', () => {
+    const date = d('2026-03-11T08:00:00')
+    expect(txDate({ date })).toBe(date)
+  })
+
+  it('unwraps a Firestore-style Timestamp via toDate()', () => {
+    const date = d('2026-03-11T08:00:00')
+    expect(txDate({ date: { toDate: () => date } })).toBe(date)
+  })
+
+  it('parses a string date', () => {
+    expect(txDate({ date: '2026-03-11' }).getTime()).toBe(d('2026-03-11').getTime())
+  })
+
+  it('falls back to the epoch when the date is missing', () => {
+    expect(txDate({}).getTime()).toBe(0)
+  })
+})
+
+describe('accountBalance', () => {
+  it('adds income and subtracts expense for the owning account only', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', amount: 1000, currency: 'IDR', date: d('2026-03-01') },
+      { type: 'expense', accountId: 'idr-cash', amount: 250, currency: 'IDR', date: d('2026-03-02') },
+      { type: 'income', accountId: 'idr-bank', amount: 5000, currency: 'IDR', date: d('2026-03-03') },
+    ]
+    expect(accountBalance('idr-cash', txs)).toBe(750)
+    expect(accountBalance('idr-bank', txs)).toBe(5000)
+  })
+
+  it('moves money between both sides of a transfer', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', amount: 1000, currency: 'IDR', date: d('2026-03-01') },
+      {
+        type: 'transfer',
+        fromAccountId: 'idr-cash',
+        toAccountId: 'idr-bank',
+        amount: 400,
+        currency: 'IDR',
+        date: d('2026-03-02'),
+      },
+    ]
+    expect(accountBalance('idr-cash', txs)).toBe(600)
+    expect(accountBalance('idr-bank', txs)).toBe(400)
+  })
+
+  it('nets to zero across a same-currency transfer', () => {
+    const txs = [
+      {
+        type: 'transfer',
+        fromAccountId: 'idr-cash',
+        toAccountId: 'idr-bank',
+        amount: 400,
+        currency: 'IDR',
+        date: d('2026-03-02'),
+      },
+    ]
+    const net = accountBalance('idr-cash', txs) + accountBalance('idr-bank', txs)
+    expect(net).toBe(0)
+  })
+
+  it('uses the separate from/to legs of an exchange, not a single amount', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', amount: 1000000, currency: 'IDR', date: d('2026-03-01') },
+      {
+        type: 'exchange',
+        fromAccountId: 'idr-cash',
+        fromCurrency: 'IDR',
+        fromAmount: 500000,
+        toAccountId: 'ntd-cash',
+        toCurrency: 'NTD',
+        toAmount: 1000,
+        rate: 0.002,
+        date: d('2026-03-05'),
+      },
+    ]
+    // The IDR side loses fromAmount; the NTD side gains the (different) toAmount.
+    expect(accountBalance('idr-cash', txs)).toBe(500000)
+    expect(accountBalance('ntd-cash', txs)).toBe(1000)
+  })
+
+  it('ignores transactions belonging to other accounts', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-bank', amount: 1000, currency: 'IDR', date: d('2026-03-01') },
+    ]
+    expect(accountBalance('idr-cash', txs)).toBe(0)
+  })
+
+  it('treats a non-numeric amount as zero rather than NaN', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', amount: undefined, currency: 'IDR', date: d('2026-03-01') },
+      { type: 'income', accountId: 'idr-cash', amount: 100, currency: 'IDR', date: d('2026-03-02') },
+    ]
+    expect(accountBalance('idr-cash', txs)).toBe(100)
+  })
+})
+
+describe('totalBalance', () => {
+  it('sums only the accounts of the requested currency', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', amount: 1000, currency: 'IDR', date: d('2026-03-01') },
+      { type: 'income', accountId: 'idr-bank', amount: 2000, currency: 'IDR', date: d('2026-03-01') },
+      { type: 'income', accountId: 'ntd-cash', amount: 77, currency: 'NTD', date: d('2026-03-01') },
+    ]
+    expect(totalBalance('IDR', ACCOUNTS, txs)).toBe(3000)
+    expect(totalBalance('NTD', ACCOUNTS, txs)).toBe(77)
+  })
+})
+
+describe('summarize', () => {
+  const txs = [
+    { type: 'income', accountId: 'idr-cash', categoryId: 'salary', amount: 1000, currency: 'IDR', date: d('2026-03-01T00:00:00') },
+    { type: 'expense', accountId: 'idr-cash', categoryId: 'food', amount: 300, currency: 'IDR', date: d('2026-03-15T12:00:00') },
+    { type: 'expense', accountId: 'idr-cash', categoryId: 'rent', amount: 200, currency: 'IDR', date: d('2026-03-31T23:59:59') },
+    { type: 'expense', accountId: 'ntd-cash', categoryId: 'food', amount: 50, currency: 'NTD', date: d('2026-03-10') },
+  ]
+  const march = { start: d('2026-03-01T00:00:00'), end: d('2026-03-31T23:59:59.999') }
+
+  it('separates income and expense and derives net', () => {
+    expect(summarize('IDR', txs, march)).toEqual({ income: 1000, expense: 500, net: 500 })
+  })
+
+  it('scopes totals to a single currency', () => {
+    expect(summarize('NTD', txs, march)).toEqual({ income: 0, expense: 50, net: -50 })
+  })
+
+  it('includes transactions falling exactly on the range boundaries', () => {
+    const boundary = { start: d('2026-03-01T00:00:00'), end: d('2026-03-31T23:59:59') }
+    // First tx sits on `start`, last sits on `end`; both must count.
+    expect(summarize('IDR', txs, boundary)).toEqual({ income: 1000, expense: 500, net: 500 })
+  })
+
+  it('excludes transactions outside the range', () => {
+    const firstHalf = { start: d('2026-03-01T00:00:00'), end: d('2026-03-14T23:59:59.999') }
+    expect(summarize('IDR', txs, firstHalf)).toEqual({ income: 1000, expense: 0, net: 1000 })
+  })
+
+  it('covers all transactions when no range is given', () => {
+    expect(summarize('IDR', txs, null)).toEqual({ income: 1000, expense: 500, net: 500 })
+  })
+
+  it('counts neither transfers nor exchanges as income or expense', () => {
+    const movements = [
+      { type: 'transfer', fromAccountId: 'idr-cash', toAccountId: 'idr-bank', amount: 400, currency: 'IDR', date: d('2026-03-02') },
+      {
+        type: 'exchange',
+        fromAccountId: 'idr-cash', fromCurrency: 'IDR', fromAmount: 500000,
+        toAccountId: 'ntd-cash', toCurrency: 'NTD', toAmount: 1000,
+        date: d('2026-03-05'),
+      },
+    ]
+    expect(summarize('IDR', movements, march)).toEqual({ income: 0, expense: 0, net: 0 })
+  })
+})
+
+describe('expenseByCategory', () => {
+  const txs = [
+    { type: 'expense', accountId: 'idr-cash', categoryId: 'food', amount: 300, currency: 'IDR', date: d('2026-03-05') },
+    { type: 'expense', accountId: 'idr-cash', categoryId: 'food', amount: 200, currency: 'IDR', date: d('2026-03-06') },
+    { type: 'expense', accountId: 'idr-cash', categoryId: 'rent', amount: 900, currency: 'IDR', date: d('2026-03-07') },
+    { type: 'income', accountId: 'idr-cash', categoryId: 'salary', amount: 5000, currency: 'IDR', date: d('2026-03-01') },
+  ]
+  const march = { start: d('2026-03-01'), end: d('2026-03-31T23:59:59.999') }
+
+  it('groups expenses by category, largest first', () => {
+    const result = expenseByCategory('IDR', txs, CATEGORIES, march)
+    expect(result.map((r) => r.value)).toEqual([900, 500])
+    expect(result[0].name).toBe('🏠 Rent')
+    expect(result[1].name).toBe('🍔 Food')
+  })
+
+  it('carries the category colour through for the chart', () => {
+    const [rent] = expenseByCategory('IDR', txs, CATEGORIES, march)
+    expect(rent.color).toBe('#3b6fd4')
+  })
+
+  it('labels spend against a deleted category as Uncategorized', () => {
+    const orphan = [
+      { type: 'expense', accountId: 'idr-cash', categoryId: 'gone', amount: 10, currency: 'IDR', date: d('2026-03-05') },
+    ]
+    const [row] = expenseByCategory('IDR', orphan, CATEGORIES, march)
+    expect(row.name).toBe('Uncategorized')
+  })
+
+  it('excludes income', () => {
+    const names = expenseByCategory('IDR', txs, CATEGORIES, march).map((r) => r.name)
+    expect(names.some((n) => n.includes('Salary'))).toBe(false)
+  })
+})
+
+describe('trendData', () => {
+  it('reports income and expense per bucket', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', amount: 100, currency: 'IDR', date: d('2026-03-02') },
+      { type: 'expense', accountId: 'idr-cash', amount: 40, currency: 'IDR', date: d('2026-03-09') },
+    ]
+    const buckets = [
+      { label: 'W1', start: d('2026-03-01'), end: d('2026-03-07T23:59:59.999') },
+      { label: 'W2', start: d('2026-03-08'), end: d('2026-03-14T23:59:59.999') },
+    ]
+    expect(trendData('IDR', txs, buckets)).toEqual([
+      { label: 'W1', income: 100, expense: 0 },
+      { label: 'W2', income: 0, expense: 40 },
+    ])
+  })
+})
+
+describe('balanceOverTime', () => {
+  it('accumulates rather than resetting each bucket', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', amount: 100, currency: 'IDR', date: d('2026-03-02') },
+      { type: 'income', accountId: 'idr-cash', amount: 50, currency: 'IDR', date: d('2026-03-09') },
+    ]
+    const buckets = [
+      { label: 'W1', start: d('2026-03-01'), end: d('2026-03-07T23:59:59.999') },
+      { label: 'W2', start: d('2026-03-08'), end: d('2026-03-14T23:59:59.999') },
+    ]
+    expect(balanceOverTime('IDR', ACCOUNTS, txs, buckets)).toEqual([
+      { label: 'W1', balance: 100 },
+      { label: 'W2', balance: 150 },
+    ])
+  })
+
+  it('leaves the currency total untouched by an internal transfer', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', amount: 100, currency: 'IDR', date: d('2026-03-02') },
+      { type: 'transfer', fromAccountId: 'idr-cash', toAccountId: 'idr-bank', amount: 60, currency: 'IDR', date: d('2026-03-03') },
+    ]
+    const buckets = [{ label: 'W1', start: d('2026-03-01'), end: d('2026-03-07T23:59:59.999') }]
+    expect(balanceOverTime('IDR', ACCOUNTS, txs, buckets)[0].balance).toBe(100)
+  })
+
+  it('moves value out of one currency and into the other on an exchange', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', amount: 1000000, currency: 'IDR', date: d('2026-03-01') },
+      {
+        type: 'exchange',
+        fromAccountId: 'idr-cash', fromCurrency: 'IDR', fromAmount: 500000,
+        toAccountId: 'ntd-cash', toCurrency: 'NTD', toAmount: 1000,
+        date: d('2026-03-05'),
+      },
+    ]
+    const buckets = [{ label: 'W1', start: d('2026-03-01'), end: d('2026-03-07T23:59:59.999') }]
+    expect(balanceOverTime('IDR', ACCOUNTS, txs, buckets)[0].balance).toBe(500000)
+    expect(balanceOverTime('NTD', ACCOUNTS, txs, buckets)[0].balance).toBe(1000)
+  })
+
+  it('ignores transactions after the bucket end', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', amount: 100, currency: 'IDR', date: d('2026-03-02') },
+      { type: 'income', accountId: 'idr-cash', amount: 999, currency: 'IDR', date: d('2026-04-02') },
+    ]
+    const buckets = [{ label: 'W1', start: d('2026-03-01'), end: d('2026-03-07T23:59:59.999') }]
+    expect(balanceOverTime('IDR', ACCOUNTS, txs, buckets)[0].balance).toBe(100)
+  })
+})
