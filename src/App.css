@@ -1331,3 +1331,46 @@
   accent-color: var(--blue-600);
   flex: none;
 }
+
+/* ============ Quick entry ============ */
+.scan-row {
+  margin-bottom: 12px;
+}
+
+.scan-btn {
+  width: 100%;
+  justify-content: center;
+  border: 1px dashed var(--blue-300);
+  background: var(--blue-50);
+  color: var(--blue-700);
+  font-weight: 600;
+}
+
+.scan-btn.busy {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.scan-note {
+  margin-bottom: 12px;
+  font-size: 0.86rem;
+}
+
+.repeats {
+  margin-bottom: 16px;
+}
+
+.repeat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.repeat-name {
+  font-weight: 600;
+}
+
+.repeat-amount {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}

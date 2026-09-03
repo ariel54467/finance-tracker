@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useData } from '../context/DataContext'
 import { TX_TYPES } from '../utils/constants'
-import { CURRENCY_CODES, currencySymbol } from '../utils/currency'
+import { CURRENCY_CODES, currencySymbol, formatMoney } from '../utils/currency'
 import { txDate } from '../utils/finance'
+import { frequentTransactions } from '../utils/coach'
+import { describeAiError, isAiAvailable, scanReceipt } from '../lib/ai'
 
 const TYPE_ORDER = ['expense', 'income', 'transfer', 'exchange']
 
@@ -24,8 +26,17 @@ function dateInput(value) {
 export default function AddTransaction() {
   const navigate = useNavigate()
   const { id } = useParams()
-  const { accounts, categories, funds, allTransactions, currency, addTransaction, updateTransaction } =
-    useData()
+  const {
+    accounts,
+    categories,
+    funds,
+    transactions,
+    allTransactions,
+    settings,
+    currency,
+    addTransaction,
+    updateTransaction,
+  } = useData()
 
   const editing = Boolean(id)
   const existing = editing ? allTransactions.find((t) => t.id === id) : null
@@ -43,6 +54,8 @@ export default function AddTransaction() {
   const [busy, setBusy] = useState(false)
   const [prefilled, setPrefilled] = useState(false)
   const [fundId, setFundId] = useState('')
+  const [scanning, setScanning] = useState(false)
+  const [scanNote, setScanNote] = useState('')
 
   const scopedAccounts = useMemo(
     () => accounts.filter((a) => a.currency === scopeCurrency),
@@ -56,6 +69,60 @@ export default function AddTransaction() {
     () => funds.filter((f) => f.currency === scopeCurrency),
     [funds, scopeCurrency],
   )
+
+  // Things bought often enough to be worth one tap. Not shown while editing -
+  // there is already a transaction in the form.
+  const repeats = useMemo(
+    () => (editing ? [] : frequentTransactions(scopeCurrency, transactions)),
+    [editing, scopeCurrency, transactions],
+  )
+
+  const canScan = isAiAvailable && settings.aiEnabled === true && !editing
+
+  function applyRepeat(item) {
+    setType(item.type)
+    setAmount(String(item.amount))
+    setAccountId(item.accountId)
+    setCategoryId(item.categoryId)
+    setFundId('')
+    setError('')
+    setScanNote('')
+  }
+
+  async function handleReceipt(event) {
+    const file = event.target.files?.[0]
+    event.target.value = '' // let the same photo be picked again after a retry
+    if (!file) return
+
+    setScanning(true)
+    setError('')
+    setScanNote('')
+    try {
+      const draft = await scanReceipt(file, { categories, currency: scopeCurrency })
+      setType('expense')
+      if (draft.currency) setScopeCurrency(draft.currency)
+      if (draft.amount) setAmount(String(draft.amount))
+      if (draft.date) setDate(draft.date)
+      if (draft.categoryId) setCategoryId(draft.categoryId)
+      if (draft.merchant) setNote(draft.merchant)
+
+      // Say plainly what it could not work out, so nothing silently stays wrong.
+      const missing = []
+      if (!draft.amount) missing.push('the total')
+      if (!draft.categoryId) missing.push('a category')
+      setScanNote(
+        missing.length
+          ? `Couldn't read ${missing.join(' or ')} — fill that in and check the rest.`
+          : draft.confidence === 'low'
+            ? 'The photo was hard to read — check the amount before saving.'
+            : 'Filled in from the receipt. Check it, then save.',
+      )
+    } catch (err) {
+      setError(describeAiError(err))
+    } finally {
+      setScanning(false)
+    }
+  }
 
   // Load the existing transaction into the form once it arrives from Firestore.
   useEffect(() => {
@@ -206,6 +273,51 @@ export default function AddTransaction() {
           Cancel
         </button>
       </div>
+
+      {/* Scan a receipt instead of typing it. */}
+      {canScan && (
+        <div className="scan-row">
+          <label className={`btn btn-ghost scan-btn ${scanning ? 'busy' : ''}`}>
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleReceipt}
+              disabled={scanning}
+              hidden
+            />
+            {scanning ? '📷 Reading receipt…' : '📷 Scan a receipt'}
+          </label>
+        </div>
+      )}
+
+      {scanNote && <div className="banner banner-good scan-note">{scanNote}</div>}
+
+      {/* One tap for the things bought most often. */}
+      {repeats.length > 0 && (
+        <div className="field repeats">
+          <label>Again</label>
+          <div className="chip-grid">
+            {repeats.map((item) => {
+              const category = categories.find((c) => c.id === item.categoryId)
+              return (
+                <button
+                  type="button"
+                  key={item.key}
+                  className="chip repeat-chip"
+                  onClick={() => applyRepeat(item)}
+                >
+                  <span>{category?.emoji || '💳'}</span>
+                  <span className="repeat-name">{category?.name || 'Uncategorized'}</span>
+                  <span className="repeat-amount">
+                    {formatMoney(item.amount, scopeCurrency)}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="type-tabs">
         {TYPE_ORDER.map((t) => (

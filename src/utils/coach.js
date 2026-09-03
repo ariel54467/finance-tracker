@@ -1,7 +1,14 @@
 import { FREQUENCIES } from './constants'
 import { formatMoney } from './currency'
 import { generateAdvice, monthRange } from './advice'
-import { expenseByCategory, regularIncome, summarize, totalBalance, txDate } from './finance'
+import {
+  expenseByCategory,
+  isPassThrough,
+  regularIncome,
+  summarize,
+  totalBalance,
+  txDate,
+} from './finance'
 
 // The coach engine. Every number the app or the AI ever states about your money
 // is computed here, deterministically. The AI is only allowed to phrase these
@@ -1039,4 +1046,60 @@ export function goalPlan(currency, goals, transactions, regularCategoryIds = nul
     stalled: perMonth <= 0 && order.some((g) => !g.reached),
     next: order.find((g) => !g.reached) || null,
   }
+}
+
+// ---------------------------------------------------------------- quick entry
+
+// The same few purchases account for most days: the same coffee, the same
+// commute, the same lunch. Surfacing them as one-tap repeats removes the form
+// entirely for the transactions people log most often — which matters, because a
+// tracker with stale data gives confidently wrong advice.
+//
+// Purely local: no AI, no network, instant, and works offline.
+export function frequentTransactions(
+  currency,
+  transactions,
+  { limit = 6, lookbackDays = 90, minCount = 2, ref = new Date() } = {},
+) {
+  const cutoff = new Date(ref)
+  cutoff.setDate(cutoff.getDate() - lookbackDays)
+
+  const groups = new Map()
+  for (const tx of transactions) {
+    if (tx.type !== 'expense' && tx.type !== 'income') continue
+    if (tx.currency !== currency) continue
+    // Never offer to repeat a debt repayment or earmarked spend — those belong to
+    // a specific obligation, not a habit.
+    if (isPassThrough(tx)) continue
+    if (!tx.categoryId || !tx.accountId) continue
+
+    const date = txDate(tx)
+    if (date < cutoff) continue
+
+    const amount = Number(tx.amount) || 0
+    if (amount <= 0) continue
+
+    const key = `${tx.type}|${tx.categoryId}|${tx.accountId}|${amount}`
+    const existing = groups.get(key)
+    if (existing) {
+      existing.count += 1
+      if (date > existing.lastUsed) existing.lastUsed = date
+    } else {
+      groups.set(key, {
+        key,
+        type: tx.type,
+        categoryId: tx.categoryId,
+        accountId: tx.accountId,
+        amount,
+        note: tx.note || '',
+        count: 1,
+        lastUsed: date,
+      })
+    }
+  }
+
+  return [...groups.values()]
+    .filter((g) => g.count >= minCount) // a one-off isn't a habit
+    .sort((a, b) => b.count - a.count || b.lastUsed - a.lastUsed)
+    .slice(0, limit)
 }

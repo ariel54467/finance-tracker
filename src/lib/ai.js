@@ -112,3 +112,124 @@ export async function* streamReply(chat, message) {
     if (text) yield text
   }
 }
+
+// ---------------------------------------------------------------- receipt scan
+
+// Receipts photographed on a phone are far larger than the model needs, and the
+// upload is the slow part on mobile data. Downscaling first keeps it quick and
+// keeps token use inside the free tier.
+async function downscale(file, maxDimension = 1024, quality = 0.85) {
+  const bitmap = await createImageBitmap(file)
+  const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height))
+  const width = Math.round(bitmap.width * scale)
+  const height = Math.round(bitmap.height * scale)
+
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height)
+  bitmap.close?.()
+
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality))
+  if (!blob) throw new Error('Could not read that image.')
+
+  const base64 = await new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Could not read that image.'))
+    reader.onloadend = () => resolve(String(reader.result).split(',')[1])
+    reader.readAsDataURL(blob)
+  })
+  return { inlineData: { data: base64, mimeType: 'image/jpeg' } }
+}
+
+function localDateString(date = new Date()) {
+  const d = new Date(date)
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 10)
+}
+
+// Reads a receipt photo into a draft transaction. The result is a *suggestion*:
+// it pre-fills the form and the user confirms it. Nothing is ever saved from
+// this — the model proposes, the person decides, same as the bills inbox.
+//
+// The category is constrained to an enum of the user's own category ids, so it
+// picks from what exists rather than inventing a plausible-sounding one.
+export async function scanReceipt(file, { categories = [], currency = 'IDR' } = {}) {
+  const { getAI, getGenerativeModel, GoogleAIBackend, Schema } = await import('firebase/ai')
+
+  const expenseCategories = categories.filter((c) => c.kind === 'expense')
+  const categoryIds = expenseCategories.map((c) => c.id)
+
+  const responseSchema = Schema.object({
+    properties: {
+      amount: Schema.number({
+        description: 'The total actually paid, as a plain number with no currency symbol or separators.',
+      }),
+      currency: Schema.enumString({
+        enum: ['IDR', 'NTD'],
+        description: 'IDR for Indonesian Rupiah (Rp), NTD for New Taiwan Dollar (NT$).',
+      }),
+      date: Schema.string({
+        description: 'Date on the receipt as YYYY-MM-DD. Use an empty string if not visible.',
+      }),
+      merchant: Schema.string({
+        description: 'Shop or restaurant name. Empty string if not visible.',
+      }),
+      categoryId: Schema.enumString({
+        enum: categoryIds.length ? [...categoryIds, 'unknown'] : ['unknown'],
+        description: 'The best matching category id from the list given, or "unknown".',
+      }),
+      confidence: Schema.enumString({
+        enum: ['high', 'medium', 'low'],
+        description: 'How clearly the total was readable.',
+      }),
+    },
+    optionalProperties: ['merchant', 'date'],
+  })
+
+  const ai = getAI(firebaseApp, { backend: new GoogleAIBackend() })
+  const model = getGenerativeModel(ai, {
+    model: MODEL,
+    generationConfig: {
+      temperature: 0, // reading a number off a page is not a creative task
+      responseMimeType: 'application/json',
+      responseSchema,
+    },
+  })
+
+  const categoryList = expenseCategories.map((c) => `${c.id} = ${c.name}`).join('\n')
+  const prompt = `Read this receipt and extract the transaction.
+
+Rules:
+- "amount" is the final total paid, after any discount, not the subtotal and not a single line item.
+- Amounts in Rupiah are large and use "." as a thousands separator: "Rp 25.000" is 25000, not 25.
+- If you cannot read the total clearly, still return your best reading and set confidence to "low".
+- Today is ${localDateString()}. The user's active currency is ${currency}.
+
+Pick "categoryId" from exactly this list, or "unknown" if none fit:
+${categoryList || '(no categories available)'}`
+
+  const imagePart = await downscale(file)
+  const result = await model.generateContent([prompt, imagePart])
+
+  let parsed
+  try {
+    parsed = JSON.parse(result.response.text())
+  } catch {
+    throw new Error("Couldn't read that receipt. Try a clearer photo, or enter it manually.")
+  }
+
+  // Trust nothing: the schema constrains the model, it doesn't guarantee sense.
+  const amount = Number(parsed.amount)
+  const known = new Set(categoryIds)
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(parsed.date || '') ? parsed.date : localDateString()
+
+  return {
+    amount: Number.isFinite(amount) && amount > 0 ? amount : null,
+    currency: parsed.currency === 'NTD' || parsed.currency === 'IDR' ? parsed.currency : currency,
+    date,
+    merchant: (parsed.merchant || '').trim(),
+    categoryId: known.has(parsed.categoryId) ? parsed.categoryId : null,
+    confidence: parsed.confidence || 'low',
+  }
+}
