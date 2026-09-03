@@ -648,6 +648,11 @@
 .chart-wrap {
   height: 240px;
   margin-top: 6px;
+  /* Recharts' ResponsiveContainer measures its parent on mount and warns when
+     that comes back as zero. Inside a grid track a percentage-width child can
+     briefly resolve to nothing, so pin the width definitely. */
+  width: 100%;
+  min-width: 0;
 }
 
 .config-warn {

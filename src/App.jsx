@@ -9,6 +9,7 @@ import AddTransaction from './pages/AddTransaction'
 import Insights from './pages/Insights'
 import Debts from './pages/Debts'
 import History from './pages/History'
+import Savings from './pages/Savings'
 import Coach from './pages/Coach'
 import Settings from './pages/Settings'
 
@@ -43,6 +44,7 @@ export default function App() {
         <Route path="/insights" element={<Insights />} />
         <Route path="/debts" element={<Debts />} />
         <Route path="/history" element={<History />} />
+        <Route path="/savings" element={<Savings />} />
         <Route path="/coach" element={<Coach />} />
         <Route path="/settings" element={<Settings />} />
       </Route>

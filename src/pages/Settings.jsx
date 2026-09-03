@@ -310,6 +310,72 @@ function RecurringForm({ initial, accounts, categories, defaultCurrency, onSave,
   )
 }
 
+// Which income counts as money you can save out of. An allowance and a salary do;
+// a birthday gift doesn't, and counting it would flatter the savings rate without
+// saying anything about whether you're living within your means.
+function RegularIncomePicker({ settings, categories, onSave }) {
+  const incomeCats = categories.filter((c) => c.kind === 'income')
+  // Unset means "all of them", so start with everything ticked.
+  const configured = Array.isArray(settings.regularIncomeCategories)
+    ? settings.regularIncomeCategories
+    : incomeCats.map((c) => c.id)
+  const [selected, setSelected] = useState(() => new Set(configured))
+  const [saved, setSaved] = useState(false)
+
+  function toggle(id) {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function save() {
+    onSave({ regularIncomeCategories: [...selected] })
+    setSaved(true)
+    setTimeout(() => setSaved(false), 1800)
+  }
+
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
+        Your savings are measured against these — normally your monthly allowance and
+        your salary. Leave out gifts and one-off money so they don't make your savings
+        look better than they are.
+      </p>
+      {incomeCats.length === 0 && <div className="empty">No income categories yet.</div>}
+      <div className="chip-grid">
+        {incomeCats.map((c) => (
+          <button
+            key={c.id}
+            className={`chip ${selected.has(c.id) ? 'active' : ''}`}
+            onClick={() => toggle(c.id)}
+          >
+            {c.emoji} {c.name}
+          </button>
+        ))}
+      </div>
+      {selected.size === 0 && incomeCats.length > 0 && (
+        <p className="error-text" style={{ marginTop: 10 }}>
+          With nothing selected, no income counts as savable and your savings will read
+          as pure loss. Pick at least one.
+        </p>
+      )}
+      {incomeCats.length > 0 && (
+        <button
+          className="btn btn-primary btn-block"
+          style={{ marginTop: 12 }}
+          disabled={selected.size === 0}
+          onClick={save}
+        >
+          {saved ? 'Saved ✓' : 'Save savings basis'}
+        </button>
+      )}
+    </div>
+  )
+}
+
 function BudgetGoals({ settings, onSave }) {
   const [budgets, setBudgets] = useState(() => ({ ...(settings.budgets || {}) }))
   const [targets, setTargets] = useState(() => ({ ...(settings.savingsTargets || {}) }))
@@ -510,6 +576,9 @@ export default function Settings() {
         Budget &amp; savings goals
       </h2>
       <BudgetGoals settings={settings} onSave={updateSettings} />
+
+      <h2 className="section-title">What counts as savings</h2>
+      <RegularIncomePicker settings={settings} categories={categories} onSave={updateSettings} />
 
       <h2 className="section-title">Per-category budgets</h2>
       <CategoryBudgetsEditor settings={settings} categories={categories} onSave={updateSettings} />

@@ -17,7 +17,16 @@ import { formatCompact, formatMoney } from '../utils/currency'
 import { periodBuckets, periodLabel, periodRange } from '../utils/dates'
 import { summarize, totalBalance, trendData } from '../utils/finance'
 import { budgetStatus } from '../utils/advice'
-import { debtSummary, dueRecurring, moneyAdvice, safeToSpend } from '../utils/coach'
+import {
+  debtSummary,
+  dueRecurring,
+  goalPlan,
+  moneyAdvice,
+  regularIncomeIds,
+  safeToSpend,
+  savingsBalance,
+  savingsThisMonth,
+} from '../utils/coach'
 
 export default function Home() {
   const navigate = useNavigate()
@@ -27,6 +36,8 @@ export default function Home() {
     transactions,
     debts,
     recurring,
+    funds,
+    goals,
     settings,
     currency,
     loading,
@@ -48,12 +59,28 @@ export default function Home() {
     [currency, transactions, budget],
   )
 
+  const regularIds = useMemo(() => regularIncomeIds(settings), [settings])
+
   const spend = useMemo(
     () =>
       safeToSpend({
-        currency, accounts, transactions, recurring, debts, budget, savingsTarget,
+        currency, accounts, transactions, recurring, debts, funds,
+        budget, savingsTarget, regularCategoryIds: regularIds,
       }),
-    [currency, accounts, transactions, recurring, debts, budget, savingsTarget],
+    [currency, accounts, transactions, recurring, debts, funds, budget, savingsTarget, regularIds],
+  )
+
+  const pot = useMemo(
+    () => savingsBalance(currency, transactions, regularIds),
+    [currency, transactions, regularIds],
+  )
+  const monthSaving = useMemo(
+    () => savingsThisMonth(currency, transactions, regularIds),
+    [currency, transactions, regularIds],
+  )
+  const gPlan = useMemo(
+    () => goalPlan(currency, goals, transactions, regularIds),
+    [currency, goals, transactions, regularIds],
   )
 
   const debtInfo = useMemo(
@@ -66,9 +93,9 @@ export default function Home() {
   const tips = useMemo(
     () =>
       moneyAdvice({
-        currency, accounts, categories, transactions, recurring, debts, settings,
+        currency, accounts, categories, transactions, recurring, debts, funds, goals, settings,
       }),
-    [currency, accounts, categories, transactions, recurring, debts, settings],
+    [currency, accounts, categories, transactions, recurring, debts, funds, goals, settings],
   )
 
   const summary = useMemo(
@@ -256,6 +283,12 @@ export default function Home() {
                   <span className="expense">− {formatMoney(spend.debtDue, currency)}</span>
                 </div>
               )}
+              {spend.earmarked > 0 && (
+                <div>
+                  <span className="muted">Earmarked</span>
+                  <span className="expense">− {formatMoney(spend.earmarked, currency)}</span>
+                </div>
+              )}
               {spend.savingsRemaining > 0 && (
                 <div>
                   <span className="muted">Savings goal</span>
@@ -298,6 +331,67 @@ export default function Home() {
             ) : (
               <div className="empty" style={{ padding: '12px 8px' }}>
                 No budget set for {currency}. Add one in <b>Settings</b> to track your limit.
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* The savings pot, and the goal it's feeding. */}
+        <section className="dashboard-panel savings-panel">
+          <div className="panel-head">
+            <h2 className="section-title" style={{ margin: 0 }}>
+              Savings
+            </h2>
+            <button className="btn btn-ghost btn-small" onClick={() => navigate('/savings')}>
+              Goals →
+            </button>
+          </div>
+          <div className={`card safe-card ${pot < 0 ? 'tight' : ''}`}>
+            <div className="safe-amount" style={{ color: pot < 0 ? 'var(--expense)' : undefined }}>
+              {formatMoney(pot, currency)}
+            </div>
+            <div className="safe-sub muted">
+              {monthSaving.overspending ? (
+                <>
+                  <b>−{formatMoney(monthSaving.overspentBy, currency)}</b> this month — spending
+                  more than you earn takes from this.
+                </>
+              ) : (
+                <>
+                  <b>+{formatMoney(monthSaving.net, currency)}</b> this month, from your allowance
+                  and salary
+                </>
+              )}
+            </div>
+
+            {gPlan.next && (
+              <div style={{ marginTop: 14 }}>
+                <div className="budget-foot" style={{ marginTop: 0, marginBottom: 6 }}>
+                  <span style={{ fontWeight: 600, color: 'var(--text-h)' }}>
+                    {gPlan.next.name}
+                  </span>
+                  <span className="muted">
+                    {formatMoney(gPlan.next.saved, currency)} /{' '}
+                    {formatMoney(gPlan.next.target, currency)}
+                  </span>
+                </div>
+                <div className="progress">
+                  <div
+                    className={`progress-fill ${gPlan.next.late ? 'over' : ''}`}
+                    style={{ width: `${Math.min(gPlan.next.pct, 100)}%` }}
+                  />
+                </div>
+                <div className="muted" style={{ fontSize: '0.8rem', marginTop: 6 }}>
+                  {gPlan.next.reachDate
+                    ? `On track for ${gPlan.next.reachDate.toLocaleDateString(undefined, { dateStyle: 'medium' })}`
+                    : 'No date yet — nothing is being set aside'}
+                </div>
+              </div>
+            )}
+
+            {!gPlan.order.length && (
+              <div className="muted" style={{ fontSize: '0.82rem', marginTop: 12 }}>
+                Set a savings goal to see how close you are and when you'll hit it.
               </div>
             )}
           </div>

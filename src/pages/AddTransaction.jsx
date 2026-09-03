@@ -24,7 +24,7 @@ function dateInput(value) {
 export default function AddTransaction() {
   const navigate = useNavigate()
   const { id } = useParams()
-  const { accounts, categories, allTransactions, currency, addTransaction, updateTransaction } =
+  const { accounts, categories, funds, allTransactions, currency, addTransaction, updateTransaction } =
     useData()
 
   const editing = Boolean(id)
@@ -42,6 +42,7 @@ export default function AddTransaction() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [prefilled, setPrefilled] = useState(false)
+  const [fundId, setFundId] = useState('')
 
   const scopedAccounts = useMemo(
     () => accounts.filter((a) => a.currency === scopeCurrency),
@@ -50,6 +51,10 @@ export default function AddTransaction() {
   const kindCategories = useMemo(
     () => categories.filter((c) => c.kind === type),
     [categories, type],
+  )
+  const scopedFunds = useMemo(
+    () => funds.filter((f) => f.currency === scopeCurrency),
+    [funds, scopeCurrency],
   )
 
   // Load the existing transaction into the form once it arrives from Firestore.
@@ -64,6 +69,7 @@ export default function AddTransaction() {
     setCategoryId(existing.categoryId || '')
     setDate(dateInput(txDate(existing)))
     setNote(existing.note || '')
+    setFundId(existing.fundId || '')
     setPrefilled(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existing, prefilled])
@@ -116,7 +122,13 @@ export default function AddTransaction() {
     if (type === 'income' || type === 'expense') {
       if (!accountId) return setError('Pick an account.')
       if (!categoryId) return setError('Pick a category.')
-      payload = { type, amount: amt, currency: scopeCurrency, accountId, categoryId, note, date }
+      // Tagging a fund marks this as earmarked money: it moves the balance but is
+      // never counted as income, expense or savings. Writing null rather than
+      // omitting it means clearing the fund on an edit actually clears it.
+      payload = {
+        type, amount: amt, currency: scopeCurrency, accountId, categoryId, note, date,
+        fundId: fundId || null,
+      }
     } else if (type === 'transfer') {
       if (!accountId || !toAccountId) return setError('Pick both accounts.')
       if (accountId === toAccountId) return setError('Choose two different accounts.')
@@ -303,6 +315,37 @@ export default function AddTransaction() {
                 {!kindCategories.length && <span className="muted">No {type} categories — add one in Settings.</span>}
               </div>
             </div>
+
+            {scopedFunds.length > 0 && (
+              <div className="field">
+                <label>Earmarked for</label>
+                <div className="chip-grid">
+                  <button
+                    type="button"
+                    className={`chip ${fundId === '' ? 'active' : ''}`}
+                    onClick={() => setFundId('')}
+                  >
+                    My own money
+                  </button>
+                  {scopedFunds.map((f) => (
+                    <button
+                      type="button"
+                      key={f.id}
+                      className={`chip ${fundId === f.id ? 'active' : ''}`}
+                      onClick={() => setFundId(f.id)}
+                    >
+                      <span className="dot" style={{ background: f.color }} /> 🔒 {f.name}
+                    </button>
+                  ))}
+                </div>
+                {fundId && (
+                  <p className="muted" style={{ fontSize: '0.78rem', marginTop: 6 }}>
+                    Won't count as {type === 'income' ? 'income or savings' : 'a spending expense'} —
+                    it moves your balance only.
+                  </p>
+                )}
+              </div>
+            )}
           </>
         )}
 

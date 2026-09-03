@@ -42,16 +42,34 @@ export function isDebtMovement(tx) {
   return Boolean(tx.debtId)
 }
 
+// Money that passes through your account without ever being yours to spend.
+// Two cases, and they share a shape:
+//   debtId — borrowing from someone, or paying them back (see above).
+//   fundId — money that arrived earmarked for a purpose, e.g. school fees sent
+//            by family. It lands in your account and leaves again; it was never
+//            income, and paying the fee was never a discretionary expense.
+// Balances count both, because the cash genuinely moves. Income, expense,
+// budgets and the savings rate must not, or the app reports money you can spend
+// that you cannot.
+//
+// Only `earmarked` funds tag transactions. A `reserve` fund is money you set
+// aside out of your own income — you did earn it, and spending it really is an
+// expense — so it never tags a transaction and never reaches this check. It only
+// holds back safe-to-spend.
+export function isPassThrough(tx) {
+  return Boolean(tx.debtId || tx.fundId)
+}
+
 // Income & expense totals for a currency within a date range.
 // Transfers and exchanges are excluded (they don't change net worth within a currency,
 // except the exchange legs which are handled in balances, not income/expense).
-// Debt movements are excluded too — see isDebtMovement above.
+// Pass-through money is excluded too — see isPassThrough above.
 export function summarize(currency, transactions, range) {
   let income = 0
   let expense = 0
   for (const tx of transactions) {
     if (tx.currency !== currency) continue
-    if (isDebtMovement(tx)) continue
+    if (isPassThrough(tx)) continue
     if (range && !inRange(txDate(tx), range)) continue
     if (tx.type === 'income') income += Number(tx.amount) || 0
     else if (tx.type === 'expense') expense += Number(tx.amount) || 0
@@ -59,12 +77,32 @@ export function summarize(currency, transactions, range) {
   return { income, expense, net: income - expense }
 }
 
+// Income you can actually save out of: your allowance and your salary, not every
+// sum that happens to land. A birthday gift or a one-off repayment inflates the
+// savings rate without saying anything about whether you are living within your
+// means — which is the only question the savings rate is meant to answer.
+//
+// `regularCategoryIds` is a Set of income category ids that count. Pass null (the
+// default) and every income category counts, which is the behaviour from before
+// this existed.
+export function regularIncome(currency, transactions, range, regularCategoryIds = null) {
+  let total = 0
+  for (const tx of transactions) {
+    if (tx.type !== 'income' || tx.currency !== currency) continue
+    if (isPassThrough(tx)) continue
+    if (range && !inRange(txDate(tx), range)) continue
+    if (regularCategoryIds && !regularCategoryIds.has(tx.categoryId)) continue
+    total += Number(tx.amount) || 0
+  }
+  return total
+}
+
 // Expense breakdown by category for the pie chart.
 export function expenseByCategory(currency, transactions, categories, range) {
   const map = new Map()
   for (const tx of transactions) {
     if (tx.type !== 'expense' || tx.currency !== currency) continue
-    if (isDebtMovement(tx)) continue
+    if (isPassThrough(tx)) continue
     if (range && !inRange(txDate(tx), range)) continue
     const prev = map.get(tx.categoryId) || 0
     map.set(tx.categoryId, prev + (Number(tx.amount) || 0))

@@ -52,6 +52,8 @@ export function DataProvider({ children }) {
   const [transactions, setTransactions] = useState([])
   const [debts, setDebts] = useState([])
   const [recurring, setRecurring] = useState([])
+  const [funds, setFunds] = useState([])
+  const [goals, setGoals] = useState([])
   const [settings, setSettings] = useState(DEFAULT_SETTINGS)
   const [loading, setLoading] = useState(true)
   const [hasMoreTransactions, setHasMoreTransactions] = useState(false)
@@ -70,6 +72,8 @@ export function DataProvider({ children }) {
       setTransactions([])
       setDebts([])
       setRecurring([])
+      setFunds([])
+      setGoals([])
       setOlderTransactions([])
       setHasMoreTransactions(false)
       setSettings(DEFAULT_SETTINGS)
@@ -90,6 +94,12 @@ export function DataProvider({ children }) {
       ),
       onSnapshot(col(uid, 'recurring'), (snap) =>
         setRecurring(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      ),
+      onSnapshot(col(uid, 'funds'), (snap) =>
+        setFunds(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      ),
+      onSnapshot(col(uid, 'goals'), (snap) =>
+        setGoals(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
       ),
       onSnapshot(settingsRef(uid), (snap) =>
         setSettings(snap.exists() ? { ...DEFAULT_SETTINGS, ...snap.data() } : DEFAULT_SETTINGS),
@@ -188,6 +198,24 @@ export function DataProvider({ children }) {
           ...(endDate === undefined ? {} : { endDate: toTimestamp(endDate) }),
         }),
       deleteRecurring: (id) => deleteDoc(doc(db, 'users', uid, 'recurring', id)),
+      // Funds - money that arrived earmarked for a purpose
+      addFund: (data) => addDoc(col(uid, 'funds'), { ...pruneUndefined(data), createdAt: serverTimestamp() }),
+      updateFund: (id, data) => updateDoc(doc(db, 'users', uid, 'funds', id), pruneUndefined(data)),
+      deleteFund: (id) => deleteDoc(doc(db, 'users', uid, 'funds', id)),
+      // Savings goals
+      addGoal: ({ deadline, ...rest }) =>
+        addDoc(col(uid, 'goals'), {
+          ...pruneUndefined(rest),
+          deadline: toTimestamp(deadline),
+          archivedAt: null,
+          createdAt: serverTimestamp(),
+        }),
+      updateGoal: (id, { deadline, ...rest }) =>
+        updateDoc(doc(db, 'users', uid, 'goals', id), {
+          ...pruneUndefined(rest),
+          ...(deadline === undefined ? {} : { deadline: toTimestamp(deadline) }),
+        }),
+      deleteGoal: (id) => deleteDoc(doc(db, 'users', uid, 'goals', id)),
       // Budgets & savings goals (merged into a single preferences doc).
       updateSettings: (data) => setDoc(settingsRef(uid), data, { merge: true }),
     }),
@@ -215,6 +243,8 @@ export function DataProvider({ children }) {
     allTransactions,
     debts,
     recurring,
+    funds,
+    goals,
     settings,
     loading,
     currency,

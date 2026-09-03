@@ -1,7 +1,7 @@
 import { FREQUENCIES } from './constants'
 import { formatMoney } from './currency'
 import { generateAdvice, monthRange } from './advice'
-import { expenseByCategory, summarize, totalBalance, txDate } from './finance'
+import { expenseByCategory, regularIncome, summarize, totalBalance, txDate } from './finance'
 
 // The coach engine. Every number the app or the AI ever states about your money
 // is computed here, deterministically. The AI is only allowed to phrase these
@@ -304,22 +304,31 @@ export function safeToSpend({
   transactions,
   recurring,
   debts,
+  funds = [],
   budget,
   savingsTarget,
+  regularCategoryIds = null,
   ref = new Date(),
 }) {
   const balance = totalBalance(currency, accounts, transactions)
   const committed = committedOutflows(currency, recurring, ref)
   const month = summarize(currency, transactions, monthRange(0, ref))
 
+  // Earmarked money is sitting in the balance but is not yours to spend.
+  const earmarked = fundBalances(currency, funds, transactions).reserved
+
+  // Measure the savings goal against income you can actually save out of.
+  const monthEarned = regularIncome(currency, transactions, monthRange(0, ref), regularCategoryIds)
+  const savedThisMonth = monthEarned - month.expense
   const goal = Number(savingsTarget) || 0
-  const savingsRemaining = goal > 0 ? Math.max(0, goal - month.net) : 0
+  const savingsRemaining = goal > 0 ? Math.max(0, goal - savedThisMonth) : 0
 
   // One month's share of what you owe, so the plan is paced rather than a lump.
   const plan = debtPlan(currency, debts, transactions, 0, ref)
   const debtDue = plan.requiredMonthly || 0
 
-  const available = balance + committed.income - committed.expense - savingsRemaining - debtDue
+  const available =
+    balance + committed.income - committed.expense - earmarked - savingsRemaining - debtDue
   const { end } = monthRange(0, ref)
   const daysLeft = Math.max(1, daysBetween(ref, end) + 1)
 
@@ -335,6 +344,8 @@ export function safeToSpend({
     committedExpense: committed.expense,
     committedIncome: committed.income,
     committedItems: committed.items,
+    earmarked,
+    savedThisMonth,
     savingsRemaining,
     debtDue,
     budgetRemaining: Number.isFinite(budgetRemaining) ? budgetRemaining : null,
@@ -469,6 +480,8 @@ export function buildCoachContext({
   transactions,
   recurring = [],
   debts = [],
+  funds = [],
+  goals = [],
   settings = {},
   includeNotes = false,
   ref = new Date(),
@@ -477,13 +490,19 @@ export function buildCoachContext({
 
   const budget = Number(settings.budgets?.[currency]) || 0
   const savingsTarget = Number(settings.savingsTargets?.[currency]) || 0
+  const regularCategoryIds = regularIncomeIds(settings)
   const month = summarize(currency, transactions, monthRange(0, ref))
   const previous = summarize(currency, transactions, monthRange(-1, ref))
 
   const debtInfo = debtSummary(currency, debts, transactions, ref)
   const sts = safeToSpend({
-    currency, accounts, transactions, recurring, debts, budget, savingsTarget, ref,
+    currency, accounts, transactions, recurring, debts, funds,
+    budget, savingsTarget, regularCategoryIds, ref,
   })
+  const potNow = savingsBalance(currency, transactions, regularCategoryIds)
+  const monthSaving = savingsThisMonth(currency, transactions, regularCategoryIds, ref)
+  const gPlan = goalPlan(currency, goals, transactions, regularCategoryIds, ref)
+  const fundInfo = fundBalances(currency, funds, transactions)
   const plan = debtPlan(currency, debts, transactions, Math.max(0, sts.available), ref)
   const forecast = cashflowForecast({ currency, accounts, transactions, recurring, months: 6, ref })
   const anomalies = spendingAnomalies(currency, transactions, categories, { ref })
@@ -522,10 +541,56 @@ export function buildCoachContext({
       setAside: {
         upcomingBills: money(sts.committedExpense),
         expectedIncome: money(sts.committedIncome),
+        earmarkedForAPurpose: money(sts.earmarked),
         savingsGoal: money(sts.savingsRemaining),
         debtRepayment: money(sts.debtDue),
       },
     },
+
+    savings: {
+      // A running pot: months lived under the allowance add to it, months of
+      // overspending take from it.
+      potBalance: money(potNow),
+      thisMonth: money(monthSaving.net),
+      overspendingThisMonth: monthSaving.overspending,
+      overspentBy: money(monthSaving.overspentBy),
+      typicalPerMonth: money(gPlan.perMonth),
+      note: 'Savings counts only regular income (allowance and salary), never earmarked or borrowed money.',
+    },
+
+    savingsGoals: gPlan.order.length
+      ? {
+          savedSoFar: money(gPlan.pot).display,
+          savingPerMonth: money(gPlan.perMonth).display,
+          noProgressBeingMade: gPlan.stalled,
+          goals: gPlan.order.map((g, i) => ({
+            position: i + 1,
+            name: g.name,
+            target: money(g.target).display,
+            savedTowardIt: money(g.saved).display,
+            stillNeeded: money(g.shortfall).display,
+            percentComplete: `${g.pct}%`,
+            reached: g.reached,
+            expectedBy: g.reachDate
+              ? g.reachDate.toLocaleDateString(undefined, { dateStyle: 'medium' })
+              : g.reached ? 'already reached' : 'no date - nothing is being saved right now',
+            deadline: g.deadline
+              ? g.deadline.toLocaleDateString(undefined, { dateStyle: 'medium' })
+              : 'no deadline',
+            willMissDeadline: g.late,
+          })),
+        }
+      : null,
+
+    earmarkedFunds: fundInfo.items.length
+      ? fundInfo.items.map((f) => ({
+          name: f.name,
+          arrived: money(f.received).display,
+          spent: money(f.spent).display,
+          stillHeld: money(f.remaining).display,
+          overspent: f.overspent,
+        }))
+      : null,
 
     topExpenseCategories: topCategories.slice(0, 6).map((c) => ({
       name: c.name,
@@ -625,12 +690,15 @@ export function moneyAdvice({
   transactions,
   recurring = [],
   debts = [],
+  funds = [],
+  goals = [],
   settings = {},
   ref = new Date(),
 }) {
   const budget = Number(settings.budgets?.[currency]) || 0
   const savingsTarget = Number(settings.savingsTargets?.[currency]) || 0
   const categoryBudgets = settings.categoryBudgets?.[currency]
+  const regularCategoryIds = regularIncomeIds(settings)
   const cash = (value) => formatMoney(value, currency)
 
   const urgent = []
@@ -638,8 +706,33 @@ export function moneyAdvice({
 
   const debtInfo = debtSummary(currency, debts, transactions, ref)
   const sts = safeToSpend({
-    currency, accounts, transactions, recurring, debts, budget, savingsTarget, ref,
+    currency, accounts, transactions, recurring, debts, funds,
+    budget, savingsTarget, regularCategoryIds, ref,
   })
+  const month = savingsThisMonth(currency, transactions, regularCategoryIds, ref)
+  const pot = savingsBalance(currency, transactions, regularCategoryIds)
+  const gPlan = goalPlan(currency, goals, transactions, regularCategoryIds, ref)
+  const fundInfo = fundBalances(currency, funds, transactions)
+
+  // Overspending your allowance isn't a missed target - it takes from the pot.
+  if (month.overspending) {
+    urgent.push({
+      tone: 'warn',
+      icon: '📉',
+      text:
+        pot >= 0
+          ? `You've spent ${cash(month.overspentBy)} more than you earned this month, so it's coming out of your savings — down to ${cash(pot)}.`
+          : `You've spent ${cash(month.overspentBy)} more than you earned this month, and savings are already ${cash(-pot)} in the red.`,
+    })
+  }
+
+  for (const fund of fundInfo.items.filter((f) => f.overspent)) {
+    urgent.push({
+      tone: 'warn',
+      icon: '🎓',
+      text: `You've spent ${cash(-fund.remaining)} more on ${fund.name} than arrived for it, so the difference came out of your own money.`,
+    })
+  }
   const plan = debtPlan(currency, debts, transactions, Math.max(0, sts.available), ref)
   const forecast = cashflowForecast({ currency, accounts, transactions, recurring, months: 6, ref })
 
@@ -704,6 +797,45 @@ export function moneyAdvice({
     later.push({ tone: 'good', icon: '🎊', text: `You owe nobody in ${currency} right now. Worth protecting.` })
   }
 
+  // Savings goals: how far, and when.
+  if (gPlan.order.length) {
+    const next = gPlan.next
+    if (!next) {
+      later.push({
+        tone: 'good',
+        icon: '🏅',
+        text: `Every savings goal in ${currency} is funded — ${cash(gPlan.pot)} saved. Worth setting a new one.`,
+      })
+    } else if (next.reachDate) {
+      later.push({
+        tone: 'info',
+        icon: '🎯',
+        text: `${next.name}: ${cash(next.saved)} of ${cash(next.target)} (${next.pct}%). At ${cash(gPlan.perMonth)} a month you reach it around ${next.reachDate.toLocaleDateString(undefined, { dateStyle: 'medium' })}.`,
+      })
+      if (next.late) {
+        later.push({
+          tone: 'warn',
+          icon: '⌛',
+          text: `${next.name} is due ${next.deadline.toLocaleDateString(undefined, { dateStyle: 'medium' })} but won't be funded by then. You'd need about ${cash(Math.ceil(next.shortfall / Math.max(1, monthsUntil(ref, next.deadline))))} a month.`,
+        })
+      }
+    } else {
+      later.push({
+        tone: 'warn',
+        icon: '🧭',
+        text: `${next.name} needs ${cash(next.shortfall)} more, but you aren't putting anything aside right now — so there's no date to give you yet.`,
+      })
+    }
+  }
+
+  if (fundInfo.reserved > 0) {
+    later.push({
+      tone: 'info',
+      icon: '🔒',
+      text: `${cash(fundInfo.reserved)} is set aside for ${fundInfo.items.filter((f) => f.remaining > 0).map((f) => f.name).join(', ')} — it's in your balance but not yours to spend.`,
+    })
+  }
+
   for (const item of spendingAnomalies(currency, transactions, categories, { ref }).slice(0, 2)) {
     later.push({
       tone: 'warn',
@@ -721,8 +853,190 @@ export function moneyAdvice({
   }
 
   const reactive = generateAdvice({
-    currency, transactions, categories, budget, savingsTarget, categoryBudgets, ref,
+    currency, transactions, categories, budget, savingsTarget, categoryBudgets,
+    regularCategoryIds, ref,
   })
 
   return [...urgent, ...reactive, ...later]
+}
+
+// ---------------------------------------------------------------- funds
+
+// Money that arrived earmarked for a purpose and hasn't left yet. Balance is
+// derived from tagged transactions, the same way debts are.
+export function fundBalances(currency, funds, transactions) {
+  const byFund = new Map()
+  for (const tx of transactions) {
+    if (!tx.fundId) continue
+    if (!byFund.has(tx.fundId)) byFund.set(tx.fundId, [])
+    byFund.get(tx.fundId).push(tx)
+  }
+
+  const items = funds
+    .filter((f) => f.currency === currency)
+    .map((fund) => {
+      let received = 0
+      let spent = 0
+      for (const tx of byFund.get(fund.id) || []) {
+        const amount = Number(tx.amount) || 0
+        if (tx.type === 'income') received += amount
+        else spent += amount
+      }
+      const remaining = received - spent
+      return {
+        fund,
+        name: fund.name,
+        received,
+        spent,
+        // Can go negative if more was spent against the purpose than arrived for
+        // it - worth surfacing rather than hiding, since the overspend came out
+        // of the user's own money.
+        remaining,
+        overspent: remaining < 0,
+        pct: received > 0 ? Math.round((spent / received) * 100) : 0,
+      }
+    })
+
+  const reserved = items.reduce((sum, i) => sum + Math.max(0, i.remaining), 0)
+  const overspent = items.reduce((sum, i) => sum + Math.min(0, i.remaining), 0)
+  return { items, reserved, overspent, total: reserved + overspent }
+}
+
+// Which income categories count as regular income. Undefined in settings means
+// "all of them", which is how the app behaved before this setting existed.
+export function regularIncomeIds(settings) {
+  const list = settings?.regularIncomeCategories
+  return Array.isArray(list) ? new Set(list) : null
+}
+
+// ---------------------------------------------------------------- savings pot
+
+// Savings as an accumulating pot rather than a per-month figure: every month you
+// live under your allowance and salary adds to it, and every month you overspend
+// takes from it. That is what makes an overspend actually cost something.
+//
+// Summing the monthly nets is the same as one all-time subtraction, so this is
+// deliberately not a loop over months.
+export function savingsBalance(currency, transactions, regularCategoryIds = null) {
+  const earned = regularIncome(currency, transactions, null, regularCategoryIds)
+  const { expense } = summarize(currency, transactions, null)
+  return earned - expense
+}
+
+// This month's contribution to the pot, and whether it is taking rather than adding.
+export function savingsThisMonth(currency, transactions, regularCategoryIds = null, ref = new Date()) {
+  const range = monthRange(0, ref)
+  const earned = regularIncome(currency, transactions, range, regularCategoryIds)
+  const { expense } = summarize(currency, transactions, range)
+  const net = earned - expense
+  return {
+    earned,
+    expense,
+    net,
+    // Spending past your allowance doesn't just miss a target - it eats the pot.
+    overspending: net < 0,
+    overspentBy: net < 0 ? -net : 0,
+  }
+}
+
+// What a typical month adds, used to project when a goal is reached. Looks at
+// complete past months only; the current month is half-finished and would drag
+// every projection down.
+export function averageMonthlySaving(
+  currency,
+  transactions,
+  regularCategoryIds = null,
+  months = 3,
+  ref = new Date(),
+) {
+  let total = 0
+  let counted = 0
+  for (let i = 1; i <= months; i++) {
+    const range = monthRange(-i, ref)
+    const earned = regularIncome(currency, transactions, range, regularCategoryIds)
+    const { expense } = summarize(currency, transactions, range)
+    if (earned === 0 && expense === 0) continue // no data that month, not a zero month
+    total += earned - expense
+    counted += 1
+  }
+  if (counted > 0) return total / counted
+  // No history yet - fall back to how this month is going.
+  return savingsThisMonth(currency, transactions, regularCategoryIds, ref).net
+}
+
+// ---------------------------------------------------------------- savings goals
+
+// Soonest deadline first (dated before undated), then smallest target - the same
+// ordering logic as debts, and for the same reason: a date you committed to
+// outranks convenience, and a small goal finished is worth more than three
+// half-finished ones.
+function sortGoals(a, b) {
+  if (a.deadline && b.deadline) {
+    if (a.deadline.getTime() !== b.deadline.getTime()) return a.deadline - b.deadline
+  } else if (a.deadline || b.deadline) {
+    return a.deadline ? -1 : 1
+  }
+  return a.target - b.target
+}
+
+// Fills your savings goals from the pot in priority order, and projects when each
+// is reached at your recent saving rate. One pot funds them in sequence rather
+// than all at once, so a full pot doesn't claim every goal is simultaneously met.
+export function goalPlan(currency, goals, transactions, regularCategoryIds = null, ref = new Date()) {
+  const pot = savingsBalance(currency, transactions, regularCategoryIds)
+  const perMonth = averageMonthlySaving(currency, transactions, regularCategoryIds, 3, ref)
+
+  const ranked = goals
+    .filter((g) => g.currency === currency && !g.archivedAt)
+    .map((goal) => ({
+      goal,
+      name: goal.name,
+      target: Number(goal.target) || 0,
+      deadline: asDate(goal.deadline),
+    }))
+    .sort(sortGoals)
+
+  let unallocated = Math.max(0, pot)
+  let monthsElapsed = 0
+
+  const order = ranked.map((entry) => {
+    const saved = Math.min(unallocated, entry.target)
+    unallocated -= saved
+    const shortfall = Math.max(0, entry.target - saved)
+    const reached = shortfall === 0 && entry.target > 0
+
+    let monthsToGo = null
+    let reachDate = null
+    if (!reached && shortfall > 0 && perMonth > 0) {
+      monthsElapsed += Math.ceil(shortfall / perMonth)
+      monthsToGo = monthsElapsed
+      reachDate = new Date(ref.getFullYear(), ref.getMonth() + monthsToGo, ref.getDate())
+    }
+
+    return {
+      ...entry,
+      saved,
+      shortfall,
+      reached,
+      pct: entry.target > 0 ? Math.min(999, Math.round((saved / entry.target) * 100)) : 0,
+      monthsToGo,
+      reachDate,
+      // Only a dated goal can be late.
+      late: Boolean(entry.deadline) && !reached && (!reachDate || reachDate > entry.deadline),
+    }
+  })
+
+  const totalTarget = order.reduce((s, g) => s + g.target, 0)
+  return {
+    order,
+    pot,
+    perMonth,
+    unallocated,
+    totalTarget,
+    remaining: Math.max(0, totalTarget - Math.max(0, pot)),
+    reachedCount: order.filter((g) => g.reached).length,
+    // Nothing is reachable if you aren't putting anything aside.
+    stalled: perMonth <= 0 && order.some((g) => !g.reached),
+    next: order.find((g) => !g.reached) || null,
+  }
 }

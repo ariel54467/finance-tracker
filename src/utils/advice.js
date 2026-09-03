@@ -1,5 +1,5 @@
 import { formatMoney } from './currency'
-import { expenseByCategory, isDebtMovement, summarize, txDate } from './finance'
+import { expenseByCategory, isPassThrough, regularIncome, summarize, txDate } from './finance'
 import { inRange } from './dates'
 
 // Calendar-month range, `offset` months from the reference date (0 = current).
@@ -49,8 +49,19 @@ export function budgetStatus(currency, transactions, budget, ref = new Date()) {
 }
 
 // Net saved this month vs the savings target.
-export function savingsProgress(currency, transactions, target, ref = new Date()) {
-  const { net } = summarize(currency, transactions, monthRange(0, ref))
+// `regularCategoryIds` limits which income counts as savable - your allowance and
+// salary, not a one-off gift. Pass null (the default) and all income counts, which
+// is how this behaved before the setting existed.
+export function savingsProgress(
+  currency,
+  transactions,
+  target,
+  ref = new Date(),
+  regularCategoryIds = null,
+) {
+  const range = monthRange(0, ref)
+  const { expense } = summarize(currency, transactions, range)
+  const net = regularIncome(currency, transactions, range, regularCategoryIds) - expense
   const goal = Number(target) || 0
   const pct = goal > 0 ? Math.round((Math.max(net, 0) / goal) * 100) : 0
   return { net, goal, hasGoal: goal > 0, pct: Math.min(pct, 999) }
@@ -63,7 +74,7 @@ export function categoryBudgetStatus(currency, transactions, categories, categor
   const spentById = new Map()
   for (const tx of transactions) {
     if (tx.type !== 'expense' || tx.currency !== currency) continue
-    if (isDebtMovement(tx)) continue
+    if (isPassThrough(tx)) continue
     if (!inRange(txDate(tx), range)) continue
     spentById.set(tx.categoryId, (spentById.get(tx.categoryId) || 0) + (Number(tx.amount) || 0))
   }
@@ -95,12 +106,16 @@ export function generateAdvice({
   budget,
   savingsTarget,
   categoryBudgets,
+  regularCategoryIds = null,
   ref = new Date(),
 }) {
   const tips = []
   const cur = monthRange(0, ref)
   const prev = monthRange(-1, ref)
   const curSum = summarize(currency, transactions, cur)
+  // Savings is measured against income you can actually save out of.
+  const savedThisMonth =
+    regularIncome(currency, transactions, cur, regularCategoryIds) - curSum.expense
   const prevSum = summarize(currency, transactions, prev)
   const bs = budgetStatus(currency, transactions, budget, ref)
   const cats = expenseByCategory(currency, transactions, categories, cur)
@@ -178,19 +193,19 @@ export function generateAdvice({
   // 4) Savings goal
   const goal = Number(savingsTarget) || 0
   if (goal > 0) {
-    if (curSum.net >= goal) {
+    if (savedThisMonth >= goal) {
       tips.push({
         tone: 'good',
         icon: '🏆',
-        text: `You hit your savings goal — saved ${formatMoney(curSum.net, currency)} of ${formatMoney(goal, currency)} this month!`,
+        text: `You hit your savings goal — saved ${formatMoney(savedThisMonth, currency)} of ${formatMoney(goal, currency)} this month!`,
       })
     } else {
-      const gap = goal - curSum.net
+      const gap = goal - savedThisMonth
       const tail = cats.length ? ` Cutting ${cats[0].name} would help close the gap.` : ''
       tips.push({
         tone: 'info',
         icon: '🐷',
-        text: `Saved ${formatMoney(Math.max(curSum.net, 0), currency)} of your ${formatMoney(goal, currency)} goal — ${formatMoney(gap, currency)} to go.${tail}`,
+        text: `Saved ${formatMoney(Math.max(savedThisMonth, 0), currency)} of your ${formatMoney(goal, currency)} goal — ${formatMoney(gap, currency)} to go.${tail}`,
       })
     }
   }
