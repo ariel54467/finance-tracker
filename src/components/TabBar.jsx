@@ -1,14 +1,30 @@
 import { NavLink } from 'react-router-dom'
 
-const items = [
-  { to: '/', label: 'Home', icon: '\u2302', end: true },
-  { to: '/insights', label: 'Insights', icon: '\u25a3' },
-  { to: '/settings', label: 'Settings', icon: '\u2699' },
-  { to: '/add', label: 'Add', icon: '\u270e', extraClass: 'tab-add-link' },
+// Five slots is the most the mobile bar holds comfortably. Debts and History are
+// reached from their cards on Home rather than competing for a tab.
+const LEFT = [
+  { to: '/', label: 'Home', icon: '⌂', end: true },
+  { to: '/insights', label: 'Insights', icon: '▣' },
+]
+
+const RIGHT = [
+  { to: '/coach', label: 'Coach', icon: '✦' },
+  { to: '/settings', label: 'Settings', icon: '⚙' },
 ]
 
 function navClass(extraClass = '') {
   return ({ isActive }) => ['tab', extraClass, isActive ? 'active' : ''].filter(Boolean).join(' ')
+}
+
+function Tab({ item }) {
+  return (
+    <NavLink to={item.to} end={item.end} className={navClass(item.extraClass)}>
+      <span className="tab-ico" aria-hidden="true">
+        {item.icon}
+      </span>
+      {item.label}
+    </NavLink>
+  )
 }
 
 export default function TabBar() {
@@ -25,18 +41,8 @@ export default function TabBar() {
           </span>
         </div>
 
-        {items.slice(0, 2).map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
-            className={navClass(item.extraClass)}
-          >
-            <span className="tab-ico" aria-hidden="true">
-              {item.icon}
-            </span>
-            {item.label}
-          </NavLink>
+        {LEFT.map((item) => (
+          <Tab key={item.to} item={item} />
         ))}
 
         <NavLink to="/add" className={({ isActive }) => `tab-add ${isActive ? 'active' : ''}`}>
@@ -46,18 +52,8 @@ export default function TabBar() {
           <span className="tab-add-text">Add transaction</span>
         </NavLink>
 
-        {items.slice(2).map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
-            className={navClass(item.extraClass)}
-          >
-            <span className="tab-ico" aria-hidden="true">
-              {item.icon}
-            </span>
-            {item.label}
-          </NavLink>
+        {RIGHT.map((item) => (
+          <Tab key={item.to} item={item} />
         ))}
       </div>
     </nav>

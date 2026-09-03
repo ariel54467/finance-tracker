@@ -2,11 +2,12 @@ import { useData } from '../context/DataContext'
 import { formatMoney } from '../utils/currency'
 import { txDate } from '../utils/finance'
 
-function TransactionItem({ tx, accounts, categories, onDelete }) {
+function TransactionItem({ tx, accounts, categories, debts, onDelete, onEdit }) {
   const account = accounts.find((a) => a.id === tx.accountId)
   const fromAcc = accounts.find((a) => a.id === tx.fromAccountId)
   const toAcc = accounts.find((a) => a.id === tx.toAccountId)
   const category = categories.find((c) => c.id === tx.categoryId)
+  const debt = tx.debtId ? debts.find((d) => d.id === tx.debtId) : null
   const date = txDate(tx).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
   let icon = '💱'
@@ -17,18 +18,18 @@ function TransactionItem({ tx, accounts, categories, onDelete }) {
   let amountText = ''
 
   if (tx.type === 'income') {
-    icon = category?.emoji || '⬇️'
-    iconBg = 'var(--income-bg)'
-    title = category?.name || 'Income'
+    icon = debt ? '🤝' : category?.emoji || '⬇️'
+    iconBg = debt ? 'var(--transfer-bg)' : 'var(--income-bg)'
+    title = debt ? `From ${debt.person}` : category?.name || 'Income'
     sub = `${account?.name || '—'} · ${date}`
-    amountClass = 'income'
+    amountClass = debt ? 'neutral' : 'income'
     amountText = `+ ${formatMoney(tx.amount, tx.currency)}`
   } else if (tx.type === 'expense') {
-    icon = category?.emoji || '⬆️'
-    iconBg = 'var(--expense-bg)'
-    title = category?.name || 'Expense'
+    icon = debt ? '🤝' : category?.emoji || '⬆️'
+    iconBg = debt ? 'var(--transfer-bg)' : 'var(--expense-bg)'
+    title = debt ? `To ${debt.person}` : category?.name || 'Expense'
     sub = `${account?.name || '—'} · ${date}`
-    amountClass = 'expense'
+    amountClass = debt ? 'neutral' : 'expense'
     amountText = `- ${formatMoney(tx.amount, tx.currency)}`
   } else if (tx.type === 'transfer') {
     icon = '🔄'
@@ -48,13 +49,21 @@ function TransactionItem({ tx, accounts, categories, onDelete }) {
         {icon}
       </div>
       <div className="tx-main">
-        <div className="tx-title">{title}</div>
+        <div className="tx-title">
+          {title}
+          {debt && <span className="badge">Debt</span>}
+        </div>
         <div className="tx-sub">
           {sub}
           {tx.note ? ` · ${tx.note}` : ''}
         </div>
       </div>
       <div className={`tx-amount ${amountClass}`}>{amountText}</div>
+      {onEdit && (
+        <button className="icon-btn" onClick={() => onEdit(tx)} aria-label="Edit">
+          ✏️
+        </button>
+      )}
       {onDelete && (
         <button className="icon-btn" onClick={() => onDelete(tx)} aria-label="Delete">
           🗑️
@@ -64,8 +73,8 @@ function TransactionItem({ tx, accounts, categories, onDelete }) {
   )
 }
 
-export default function TransactionList({ items, onDelete, emptyText = 'No transactions yet.' }) {
-  const { accounts, categories } = useData()
+export default function TransactionList({ items, onDelete, onEdit, emptyText = 'No transactions yet.' }) {
+  const { accounts, categories, debts } = useData()
   if (!items.length) return <div className="empty">{emptyText}</div>
   return (
     <div className="tx-list">
@@ -75,7 +84,9 @@ export default function TransactionList({ items, onDelete, emptyText = 'No trans
           tx={tx}
           accounts={accounts}
           categories={categories}
+          debts={debts}
           onDelete={onDelete}
+          onEdit={onEdit}
         />
       ))}
     </div>

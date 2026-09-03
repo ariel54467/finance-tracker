@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   Bar,
   BarChart,
@@ -15,16 +16,29 @@ import TransactionList from '../components/TransactionList'
 import { formatCompact, formatMoney } from '../utils/currency'
 import { periodBuckets, periodLabel, periodRange } from '../utils/dates'
 import { summarize, totalBalance, trendData } from '../utils/finance'
-import { budgetStatus, generateAdvice } from '../utils/advice'
+import { budgetStatus } from '../utils/advice'
+import { debtSummary, dueRecurring, moneyAdvice, safeToSpend } from '../utils/coach'
 
 export default function Home() {
-  const { accounts, categories, transactions, settings, currency, loading, deleteTransaction } =
-    useData()
+  const navigate = useNavigate()
+  const {
+    accounts,
+    categories,
+    transactions,
+    debts,
+    recurring,
+    settings,
+    currency,
+    loading,
+    deleteTransaction,
+    addTransaction,
+    updateRecurring,
+  } = useData()
   const [period, setPeriod] = useState('month')
+  const [posting, setPosting] = useState(false)
 
   const budget = settings.budgets?.[currency]
   const savingsTarget = settings.savingsTargets?.[currency]
-  const categoryBudgets = settings.categoryBudgets?.[currency]
 
   const range = useMemo(() => periodRange(period), [period])
   const buckets = useMemo(() => periodBuckets(period), [period])
@@ -33,17 +47,28 @@ export default function Home() {
     () => budgetStatus(currency, transactions, budget),
     [currency, transactions, budget],
   )
+
+  const spend = useMemo(
+    () =>
+      safeToSpend({
+        currency, accounts, transactions, recurring, debts, budget, savingsTarget,
+      }),
+    [currency, accounts, transactions, recurring, debts, budget, savingsTarget],
+  )
+
+  const debtInfo = useMemo(
+    () => debtSummary(currency, debts, transactions),
+    [currency, debts, transactions],
+  )
+
+  const due = useMemo(() => dueRecurring(currency, recurring), [currency, recurring])
+
   const tips = useMemo(
     () =>
-      generateAdvice({
-        currency,
-        transactions,
-        categories,
-        budget,
-        savingsTarget,
-        categoryBudgets,
+      moneyAdvice({
+        currency, accounts, categories, transactions, recurring, debts, settings,
       }),
-    [currency, transactions, categories, budget, savingsTarget, categoryBudgets],
+    [currency, accounts, categories, transactions, recurring, debts, settings],
   )
 
   const summary = useMemo(
@@ -74,6 +99,28 @@ export default function Home() {
 
   function handleDelete(tx) {
     if (window.confirm('Delete this transaction?')) deleteTransaction(tx.id)
+  }
+
+  // Bills are forecast by default; posting is an explicit confirmation, because a
+  // bill's real amount often differs from the planned one.
+  async function postDue({ rule, occurrences }) {
+    setPosting(true)
+    try {
+      for (const date of occurrences) {
+        await addTransaction({
+          type: rule.kind === 'income' ? 'income' : 'expense',
+          amount: Number(rule.amount) || 0,
+          currency: rule.currency,
+          accountId: rule.accountId,
+          categoryId: rule.categoryId,
+          note: rule.name,
+          date,
+        })
+      }
+      await updateRecurring(rule.id, { lastPostedAt: occurrences[occurrences.length - 1] })
+    } finally {
+      setPosting(false)
+    }
   }
 
   if (loading) {
@@ -109,109 +156,262 @@ export default function Home() {
         </div>
       )}
 
+      {/* Bills that have come due but aren't in the ledger yet. */}
+      {due.length > 0 && (
+        <section className="dashboard-panel">
+          <h2 className="section-title">Bills to confirm</h2>
+          <div className="card">
+            <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 10 }}>
+              These were scheduled and have come due. Confirm the ones that actually happened.
+            </p>
+            {due.map(({ rule, occurrences }) => (
+              <div className="list-row" key={rule.id}>
+                <span className="tx-icon" style={{ width: 36, height: 36 }}>
+                  {rule.kind === 'income' ? '⬇️' : '🧾'}
+                </span>
+                <div className="row-main">
+                  <div className="row-title">{rule.name}</div>
+                  <div className="row-sub">
+                    {formatMoney(rule.amount, rule.currency)}
+                    {occurrences.length > 1 ? ` × ${occurrences.length}` : ''} ·{' '}
+                    {occurrences[occurrences.length - 1].toLocaleDateString(undefined, {
+                      dateStyle: 'medium',
+                    })}
+                  </div>
+                </div>
+                <button
+                  className="btn btn-ghost"
+                  disabled={posting}
+                  onClick={() => postDue({ rule, occurrences })}
+                >
+                  Add
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <div className="dashboard-grid home-grid">
         <section className="dashboard-panel metrics-panel">
           <div className="summary-grid">
-        <div className="card summary-balance">
-          <div className="summary-label">Total balance · {currency}</div>
-          <div className="summary-value">{formatMoney(balance, currency)}</div>
-        </div>
-        <div className="card">
-          <div className="summary-label">
-            <span className="dot" style={{ background: 'var(--income)' }} /> Income
+            <div className="card summary-balance">
+              <div className="summary-label">Total balance · {currency}</div>
+              <div className="summary-value">{formatMoney(balance, currency)}</div>
+            </div>
+            <div className="card">
+              <div className="summary-label">
+                <span className="dot" style={{ background: 'var(--income)' }} /> Income
+              </div>
+              <div className="summary-value income">{formatMoney(summary.income, currency)}</div>
+            </div>
+            <div className="card">
+              <div className="summary-label">
+                <span className="dot" style={{ background: 'var(--expense)' }} /> Expense
+              </div>
+              <div className="summary-value expense">{formatMoney(summary.expense, currency)}</div>
+            </div>
           </div>
-          <div className="summary-value income">{formatMoney(summary.income, currency)}</div>
-        </div>
-        <div className="card">
-          <div className="summary-label">
-            <span className="dot" style={{ background: 'var(--expense)' }} /> Expense
-          </div>
-          <div className="summary-value expense">{formatMoney(summary.expense, currency)}</div>
-        </div>
+        </section>
+
+        {/* The headline answer: what can I actually spend? */}
+        <section className="dashboard-panel safe-panel">
+          <h2 className="section-title">Safe to spend</h2>
+          <div className={`card safe-card ${spend.tight ? 'tight' : ''}`}>
+            <div className="safe-amount">
+              {formatMoney(Math.max(spend.amount, 0), currency)}
+            </div>
+            <div className="safe-sub muted">
+              {spend.tight ? (
+                <>Everything you have is already committed this month.</>
+              ) : (
+                <>
+                  about <b>{formatMoney(spend.perDay, currency)}</b> a day for the{' '}
+                  {spend.daysLeft} days left
+                  {spend.limitedBy === 'budget' && <> · capped by your budget</>}
+                </>
+              )}
+            </div>
+
+            <div className="safe-breakdown">
+              <div>
+                <span className="muted">Balance</span>
+                <span>{formatMoney(spend.balance, currency)}</span>
+              </div>
+              {spend.committedIncome > 0 && (
+                <div>
+                  <span className="muted">Income due</span>
+                  <span className="income">+ {formatMoney(spend.committedIncome, currency)}</span>
+                </div>
+              )}
+              {spend.committedExpense > 0 && (
+                <div>
+                  <span className="muted">Bills due</span>
+                  <span className="expense">− {formatMoney(spend.committedExpense, currency)}</span>
+                </div>
+              )}
+              {spend.debtDue > 0 && (
+                <div>
+                  <span className="muted">Debt this month</span>
+                  <span className="expense">− {formatMoney(spend.debtDue, currency)}</span>
+                </div>
+              )}
+              {spend.savingsRemaining > 0 && (
+                <div>
+                  <span className="muted">Savings goal</span>
+                  <span className="expense">− {formatMoney(spend.savingsRemaining, currency)}</span>
+                </div>
+              )}
+            </div>
           </div>
         </section>
 
         <section className="dashboard-panel budget-panel">
           <h2 className="section-title">Monthly budget</h2>
-      <div className="card budget-card">
-        {bStatus.hasBudget ? (
-          <>
-            <div className="budget-top">
-              <span className="budget-spent">{formatMoney(bStatus.expense, currency)}</span>
-              <span className="budget-limit">of {formatMoney(bStatus.limit, currency)}</span>
-            </div>
-            <div className="progress">
-              <div
-                className={`progress-fill ${bStatus.level === 'over' ? 'over' : bStatus.level === 'near' ? 'near' : ''}`}
-                style={{ width: `${Math.min(bStatus.pct, 100)}%` }}
-              />
-            </div>
-            <div className="budget-foot">
-              <span className="muted">{bStatus.pct}% used</span>
-              <span
-                style={{
-                  color: bStatus.remaining < 0 ? 'var(--expense)' : 'var(--income)',
-                  fontWeight: 600,
-                }}
-              >
-                {bStatus.remaining < 0 ? 'Over by ' : ''}
-                {formatMoney(Math.abs(bStatus.remaining), currency)}
-                {bStatus.remaining < 0 ? '' : ' left'}
-              </span>
-            </div>
-          </>
-        ) : (
-          <div className="empty" style={{ padding: '12px 8px' }}>
-            No budget set for {currency}. Add one in <b>Settings</b> to track your limit.
+          <div className="card budget-card">
+            {bStatus.hasBudget ? (
+              <>
+                <div className="budget-top">
+                  <span className="budget-spent">{formatMoney(bStatus.expense, currency)}</span>
+                  <span className="budget-limit">of {formatMoney(bStatus.limit, currency)}</span>
+                </div>
+                <div className="progress">
+                  <div
+                    className={`progress-fill ${bStatus.level === 'over' ? 'over' : bStatus.level === 'near' ? 'near' : ''}`}
+                    style={{ width: `${Math.min(bStatus.pct, 100)}%` }}
+                  />
+                </div>
+                <div className="budget-foot">
+                  <span className="muted">{bStatus.pct}% used</span>
+                  <span
+                    style={{
+                      color: bStatus.remaining < 0 ? 'var(--expense)' : 'var(--income)',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {bStatus.remaining < 0 ? 'Over by ' : ''}
+                    {formatMoney(Math.abs(bStatus.remaining), currency)}
+                    {bStatus.remaining < 0 ? '' : ' left'}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="empty" style={{ padding: '12px 8px' }}>
+                No budget set for {currency}. Add one in <b>Settings</b> to track your limit.
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </section>
+
+        {/* Debt position, linking through to the full plan. */}
+        <section className="dashboard-panel debt-panel">
+          <div className="panel-head">
+            <h2 className="section-title" style={{ margin: 0 }}>
+              Debts
+            </h2>
+            <button className="btn btn-ghost btn-small" onClick={() => navigate('/debts')}>
+              Manage →
+            </button>
+          </div>
+          <div className="card">
+            {debtInfo.open.length === 0 ? (
+              <div className="empty" style={{ padding: '12px 8px' }}>
+                No {currency} debts recorded. Track what you owe friends and family in <b>Debts</b>.
+              </div>
+            ) : (
+              <>
+                <div className="debt-totals">
+                  <div>
+                    <div className="summary-label">You owe</div>
+                    <div className="summary-value expense">
+                      {formatMoney(debtInfo.totalOwe, currency)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="summary-label">Owed to you</div>
+                    <div className="summary-value income">
+                      {formatMoney(debtInfo.totalOwed, currency)}
+                    </div>
+                  </div>
+                </div>
+                {debtInfo.overdue.length > 0 && (
+                  <div className="banner banner-warn" style={{ margin: '10px 0 0' }}>
+                    ⏰ {debtInfo.overdue.length} past the agreed date
+                  </div>
+                )}
+                {debtInfo.open.slice(0, 3).map((item) => (
+                  <div className="list-row" key={item.debt.id}>
+                    <span className="dot" style={{ background: item.debt.color, width: 12, height: 12 }} />
+                    <div className="row-main">
+                      <div className="row-title">{item.person}</div>
+                      <div className="row-sub">
+                        {item.direction === 'owe' ? 'You owe' : 'Owes you'}{' '}
+                        {formatMoney(item.outstanding, currency)}
+                        {item.dueDate && ` · due ${item.dueDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`}
+                      </div>
+                    </div>
+                    {item.overdue && <span className="badge badge-warn">Late</span>}
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
         </section>
 
         <section className="dashboard-panel tips-panel">
-
-      <h2 className="section-title">💡 Smart tips</h2>
-      <div className="tips">
-        {tips.map((tip, i) => (
-          <div key={i} className={`tip ${tip.tone}`}>
-            <span className="tip-ico">{tip.icon}</span>
-            <span>{tip.text}</span>
+          <h2 className="section-title">💡 Smart tips</h2>
+          <div className="tips">
+            {tips.map((tip, i) => (
+              <div key={i} className={`tip ${tip.tone}`}>
+                <span className="tip-ico">{tip.icon}</span>
+                <span>{tip.text}</span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
         </section>
 
         <section className="dashboard-panel chart-panel">
-
-      <h2 className="section-title">Income vs Expense</h2>
-      <div className="card">
-        <div className="chart-wrap">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={trend} margin={{ top: 6, right: 6, left: -10, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef2f9" />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#8190a8' }} axisLine={false} tickLine={false} />
-              <YAxis
-                width={44}
-                tick={{ fontSize: 10, fill: '#8190a8' }}
-                axisLine={false}
-                tickLine={false}
-                tickFormatter={(v) => formatCompact(v, currency)}
-              />
-              <Tooltip
-                formatter={(v, n) => [formatMoney(v, currency), n === 'income' ? 'Income' : 'Expense']}
-                contentStyle={{ borderRadius: 12, border: '1px solid #e3ecf9', fontSize: 12 }}
-              />
-              <Bar dataKey="income" fill="#2fa97a" radius={[5, 5, 0, 0]} maxBarSize={22} />
-              <Bar dataKey="expense" fill="#e06a6a" radius={[5, 5, 0, 0]} maxBarSize={22} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+          <h2 className="section-title">Income vs Expense</h2>
+          <div className="card">
+            <div className="chart-wrap">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={trend} margin={{ top: 6, right: 6, left: -10, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef2f9" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#8190a8' }} axisLine={false} tickLine={false} />
+                  <YAxis
+                    width={44}
+                    tick={{ fontSize: 10, fill: '#8190a8' }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => formatCompact(v, currency)}
+                  />
+                  <Tooltip
+                    formatter={(v, n) => [formatMoney(v, currency), n === 'income' ? 'Income' : 'Expense']}
+                    contentStyle={{ borderRadius: 12, border: '1px solid #e3ecf9', fontSize: 12 }}
+                  />
+                  <Bar dataKey="income" fill="#2fa97a" radius={[5, 5, 0, 0]} maxBarSize={22} />
+                  <Bar dataKey="expense" fill="#e06a6a" radius={[5, 5, 0, 0]} maxBarSize={22} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
         </section>
 
         <section className="dashboard-panel activity-panel">
-      <h2 className="section-title">Recent activity</h2>
-      <TransactionList items={recent} onDelete={handleDelete} emptyText="No transactions yet. Tap + to add one." />
+          <div className="panel-head">
+            <h2 className="section-title" style={{ margin: 0 }}>
+              Recent activity
+            </h2>
+            <button className="btn btn-ghost btn-small" onClick={() => navigate('/history')}>
+              See all →
+            </button>
+          </div>
+          <TransactionList
+            items={recent}
+            onDelete={handleDelete}
+            onEdit={(tx) => navigate(`/edit/${tx.id}`)}
+            emptyText="No transactions yet. Tap + to add one."
+          />
         </section>
       </div>
     </div>

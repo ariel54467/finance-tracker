@@ -13,10 +13,37 @@ A personal finance tracker for managing money across **two currencies** — Indo
   - **Exchange** — convert between currencies (IDR ↔ NTD); records both amounts and derives the rate.
 - **Budget & alerts** — set a monthly spending limit per currency; Home shows a budget progress bar and warns when you near (≥80%) or exceed it.
 - **Savings goal** — set a monthly savings target per currency and track progress toward it.
-- **Smart tips** — Home analyzes your data for actionable advice: overspend/pace warnings, your biggest expense category, month-over-month trend, and how much more to save to hit your goal.
-- **Insights** — expense-by-category donut, balance-over-time area chart, income-vs-expense bars, net saved & savings rate.
-- **Settings** — fully customizable **accounts** (name, currency, type, color) and **categories** (name, kind, icon, color), monthly budget & savings goals, plus logout.
+- **Debts** — informal debts with friends and family, both directions. Outstanding balances are derived from the ledger; the app works out a payoff order and tells you when each clears.
+- **Recurring bills & income** — rent, subscriptions, salary. Forecast-only by default: when one comes due, Home asks you to confirm it rather than writing it silently.
+- **Safe to spend** — what's genuinely free this month once bills, debt and your savings goal are set aside, and what that is per day.
+- **Coach** — your plan worked out from your own numbers, plus an optional AI chat for questions in your own words.
+- **Smart tips** — overspend and pace warnings, your biggest expense category, month-over-month trend, overdue debts, categories drifting above their own norm, and a concrete payoff plan.
+- **Insights** — expense-by-category donut, six-month cash-flow forecast, balance-over-time, income-vs-expense bars, net saved & savings rate.
+- **History** — the full ledger with search and filters by type, account, category and date. Transactions can be edited.
+- **Settings** — customizable **accounts** and **categories**, recurring bills, monthly budget, savings goals and per-category caps.
 - Soft blue UI, mobile-first with a bottom tab bar.
+
+## How the advice works
+
+Every figure is computed in plain JavaScript by the coach engine in
+`src/utils/coach.js` — payoff dates, safe-to-spend, the forecast, anomaly
+detection. It is pure, offline, and covered by tests.
+
+The AI never does arithmetic. It receives a snapshot in which every money figure
+is already calculated and preformatted, and its system instruction tells it to
+quote those strings verbatim and to say "I don't have that" rather than estimate.
+Advice built on an LLM's mental arithmetic about someone's debt is a liability,
+so the split is deliberate: **the engine decides the numbers, the AI only chooses
+which of them to say.** With AI off, unconfigured or rate-limited, the Coach page
+still shows the complete plan.
+
+### Debt repayments and the ledger
+
+A repayment is a real transaction tagged with a `debtId`. Balances count it —
+the cash genuinely moves — but income and expense statistics do not. Borrowing
+from a friend is not income, and counting it would inflate your savings rate and
+mislead the budget. Debt movement is reported on its own, and the coach treats
+planned repayment as a commitment alongside bills.
 
 ## Run Locally
 
@@ -73,7 +100,11 @@ All data lives under `users/{uid}/…`:
   - income/expense — `{ type, amount, currency, accountId, categoryId, note, date }`
   - transfer — `{ type:"transfer", amount, currency, fromAccountId, toAccountId, note, date }`
   - exchange — `{ type:"exchange", fromAccountId, fromCurrency, fromAmount, toAccountId, toCurrency, toAmount, rate, note, date }`
-- `settings/preferences` — `{ budgets: { IDR, NTD }, savingsTargets: { IDR, NTD } }` (monthly budget & savings goal per currency)
+  - a repayment carries an extra `debtId` linking it to a debt
+- `debts/{id}` — `{ person, direction: "owe"|"owed", principal, currency, dueDate, note, color, settledAt }`
+  (informal debts only — no interest, no minimum payment). Outstanding is derived from linked transactions.
+- `recurring/{id}` — `{ name, kind, amount, currency, accountId, categoryId, frequency: "weekly"|"monthly"|"yearly", dayOfMonth|weekday, startDate, endDate, active, lastPostedAt }`
+- `settings/preferences` — `{ budgets, savingsTargets, categoryBudgets, aiEnabled, aiIncludeNotes }`
 
 Account balances are computed client-side from transactions. On first login, a starter set of accounts and categories is seeded automatically.
 
@@ -82,10 +113,14 @@ Account balances are computed client-side from transactions. On first login, a s
 ```
 src/
   lib/firebase.js          Firebase init (auth, db, googleProvider)
+  lib/ai.js                Firebase AI Logic (Gemini) — chat, guardrails, error text
   context/                 AuthContext, DataContext (live subscriptions + CRUD)
-  utils/                   currency, dates, finance (balances/summaries), constants
-  components/              TabBar, CurrencyToggle, PeriodSelector, TransactionList, ProtectedRoute
-  pages/                   Login, Home, AddTransaction, Insights, Settings
+  utils/                   currency, dates, finance (balances), advice (reactive tips),
+                           coach (debt/forecast/safe-to-spend engine), constants
+  components/              TabBar, CurrencyToggle, PeriodSelector, TransactionList,
+                           ProgressRing, ProtectedRoute
+  pages/                   Login, Home, AddTransaction, Insights, Debts, History,
+                           Coach, Settings
 ```
 
 ## Scripts
@@ -95,4 +130,37 @@ npm.cmd run dev      # start dev server
 npm.cmd run build    # production build
 npm.cmd run lint     # eslint
 npm.cmd run preview  # preview the production build
+npm.cmd test         # run the money-math tests
 ```
+
+## AI chat setup (optional)
+
+The Coach page works fully without this — the setup below only adds the chat box.
+
+1. Provision Firebase AI Logic once (this enables the Gemini Developer API):
+
+```powershell
+npx -y firebase-tools@latest init ailogic
+```
+
+Without it the SDK returns `PERMISSION_DENIED`.
+
+2. Open **Coach** in the app and press **Turn on AI chat**.
+
+The model is `gemini-3.7-flash` (free tier, no billing required), set in
+`src/lib/ai.js`. Transaction notes are withheld by default; there is a toggle on
+the Coach page to include them.
+
+> **Before deploying publicly, set up [App Check](https://firebase.google.com/docs/app-check/web/recaptcha-enterprise-provider).**
+> Your Firebase config ships in the public JS bundle. Without App Check anyone can
+> extract it and spend your Gemini quota. Firebase documents App Check as a
+> requirement for using AI Logic safely.
+
+## Deploy
+
+```powershell
+npm.cmd run build
+npx -y firebase-tools@latest deploy
+```
+
+`firebase.json` deploys hosting **and** the Firestore rules in `firestore.rules`.

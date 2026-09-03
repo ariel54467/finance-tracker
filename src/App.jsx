@@ -7,6 +7,9 @@ import Login from './pages/Login'
 import Home from './pages/Home'
 import AddTransaction from './pages/AddTransaction'
 import Insights from './pages/Insights'
+import Debts from './pages/Debts'
+import History from './pages/History'
+import Coach from './pages/Coach'
 import Settings from './pages/Settings'
 
 function AppLayout() {
@@ -35,7 +38,12 @@ export default function App() {
       >
         <Route path="/" element={<Home />} />
         <Route path="/add" element={<AddTransaction />} />
+        {/* Same form in edit mode — see AddTransaction. */}
+        <Route path="/edit/:id" element={<AddTransaction />} />
         <Route path="/insights" element={<Insights />} />
+        <Route path="/debts" element={<Debts />} />
+        <Route path="/history" element={<History />} />
+        <Route path="/coach" element={<Coach />} />
         <Route path="/settings" element={<Settings />} />
       </Route>
     </Routes>

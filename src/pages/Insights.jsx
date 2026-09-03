@@ -9,6 +9,7 @@ import {
   Legend,
   Pie,
   PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -27,10 +28,17 @@ import {
   trendData,
 } from '../utils/finance'
 import { categoryBudgetStatus, savingsProgress } from '../utils/advice'
+import { cashflowForecast } from '../utils/coach'
 
 export default function Insights() {
-  const { accounts, categories, transactions, settings, currency, loading } = useData()
+  const { accounts, categories, transactions, recurring, settings, currency, loading } = useData()
   const [period, setPeriod] = useState('month')
+
+  // Where the balance is heading, given the bills already scheduled.
+  const forecast = useMemo(
+    () => cashflowForecast({ currency, accounts, transactions, recurring, months: 6 }),
+    [currency, accounts, transactions, recurring],
+  )
 
   const savings = useMemo(
     () => savingsProgress(currency, transactions, settings.savingsTargets?.[currency]),
@@ -205,6 +213,82 @@ export default function Insights() {
           </div>
         )}
       </div>
+        </section>
+
+      {/* Where the balance is heading */}
+        <section className="dashboard-panel forecast-panel">
+          <h2 className="section-title">The next 6 months</h2>
+          <div className="card">
+            {forecast.points.length <= 1 ? (
+              <div className="empty">Add recurring bills in Settings to see a forecast.</div>
+            ) : (
+              <>
+                <div className={`forecast-lead ${forecast.goesNegative ? 'warn' : ''}`}>
+                  {forecast.goesNegative ? (
+                    <>
+                      On your current bills, this runs out around{' '}
+                      <b>
+                        {forecast.firstNegative.date.toLocaleDateString(undefined, {
+                          dateStyle: 'medium',
+                        })}
+                      </b>
+                      .
+                    </>
+                  ) : (
+                    <>
+                      Heading for <b>{formatMoney(forecast.endBalance, currency)}</b> in six months,{' '}
+                      {forecast.monthlyNet >= 0 ? 'gaining' : 'losing'}{' '}
+                      {formatMoney(Math.abs(forecast.monthlyNet), currency)} a month.
+                    </>
+                  )}
+                </div>
+                <div className="chart-wrap">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart
+                      data={forecast.points.map((p) => ({ label: p.label, balance: p.balance }))}
+                      margin={{ top: 6, right: 6, left: -10, bottom: 0 }}
+                    >
+                      <defs>
+                        <linearGradient id="forecastGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop
+                            offset="0%"
+                            stopColor={forecast.goesNegative ? '#e06a6a' : '#2fa97a'}
+                            stopOpacity={0.3}
+                          />
+                          <stop
+                            offset="100%"
+                            stopColor={forecast.goesNegative ? '#e06a6a' : '#2fa97a'}
+                            stopOpacity={0}
+                          />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef2f9" />
+                      <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#8190a8' }} axisLine={false} tickLine={false} />
+                      <YAxis
+                        width={44}
+                        tick={{ fontSize: 10, fill: '#8190a8' }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(v) => formatCompact(v, currency)}
+                      />
+                      <Tooltip
+                        formatter={(v) => [formatMoney(v, currency), 'Projected']}
+                        contentStyle={{ borderRadius: 12, border: '1px solid #e3ecf9', fontSize: 12 }}
+                      />
+                      <ReferenceLine y={0} stroke="#e06a6a" strokeDasharray="4 4" />
+                      <Area
+                        type="monotone"
+                        dataKey="balance"
+                        stroke={forecast.goesNegative ? '#e06a6a' : '#2fa97a'}
+                        strokeWidth={2.5}
+                        fill="url(#forecastGrad)"
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </>
+            )}
+          </div>
         </section>
 
       {/* Balance over time */}

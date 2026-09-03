@@ -1021,3 +1021,308 @@
     grid-column: 1 / -1;
   }
 }
+
+/* ============ Panel heads & small buttons ============ */
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.btn-small {
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+
+.btn-back {
+  padding: 0 0 4px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.badge-warn {
+  background: var(--expense-bg);
+  color: #a33;
+}
+
+.badge-good {
+  background: var(--income-bg);
+  color: #1d7a55;
+}
+
+/* ============ Safe to spend ============ */
+.safe-card {
+  border-left: 3px solid var(--income);
+}
+
+.safe-card.tight {
+  border-left-color: var(--expense);
+}
+
+.safe-amount {
+  font-size: 1.9rem;
+  font-weight: 700;
+  color: var(--text-h);
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.safe-sub {
+  font-size: 0.86rem;
+  margin-top: 4px;
+}
+
+.safe-breakdown {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 6px;
+  font-size: 0.84rem;
+}
+
+.safe-breakdown > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.safe-breakdown .income {
+  color: var(--income);
+  font-weight: 600;
+}
+
+.safe-breakdown .expense {
+  color: var(--expense);
+  font-weight: 600;
+}
+
+/* ============ Debts ============ */
+.debt-totals {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 6px;
+}
+
+.debt-card {
+  margin-bottom: 12px;
+}
+
+.debt-card.overdue {
+  border-left: 3px solid var(--expense);
+}
+
+.debt-card.settled {
+  opacity: 0.72;
+}
+
+.debt-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.debt-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.debt-name {
+  font-weight: 700;
+  color: var(--text-h);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.debt-amount {
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.debt-amount .income {
+  color: var(--income);
+}
+
+.debt-amount .expense {
+  color: var(--expense);
+}
+
+.debt-sub {
+  font-size: 0.8rem;
+  margin-top: 2px;
+}
+
+.debt-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.repay-card {
+  margin-top: 12px;
+  background: var(--surface-2);
+}
+
+/* ============ Payoff plan ============ */
+.plan-lead {
+  font-size: 0.92rem;
+  line-height: 1.55;
+  margin-bottom: 14px;
+}
+
+.plan-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.plan-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.plan-num {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--blue-50);
+  color: var(--blue-700);
+  display: grid;
+  place-items: center;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.plan-person {
+  font-weight: 600;
+  color: var(--text-h);
+  font-size: 0.92rem;
+}
+
+.plan-when {
+  font-size: 0.8rem;
+  margin-top: 1px;
+}
+
+.late-flag {
+  color: var(--expense);
+  font-weight: 600;
+}
+
+.plan-foot {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+/* ============ Forecast ============ */
+.forecast-lead {
+  font-size: 0.9rem;
+  line-height: 1.55;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.forecast-lead.warn {
+  color: #a33;
+}
+
+/* ============ Coach chat ============ */
+.chat-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-log {
+  max-height: 380px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.chat-intro {
+  font-size: 0.85rem;
+  line-height: 1.55;
+  padding: 4px 2px 8px;
+}
+
+.chat-msg {
+  padding: 10px 13px;
+  border-radius: 14px;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  max-width: 88%;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-msg.user {
+  align-self: flex-end;
+  background: linear-gradient(135deg, var(--blue-500), var(--blue-600));
+  color: #fff;
+  border-bottom-right-radius: 4px;
+}
+
+.chat-msg.model {
+  align-self: flex-start;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 4px;
+}
+
+.chat-typing {
+  letter-spacing: 2px;
+  color: var(--text-muted);
+}
+
+.chat-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.chat-input-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  flex: 1;
+  min-width: 180px;
+}
+
+.toggle-row input {
+  accent-color: var(--blue-600);
+  flex: none;
+}

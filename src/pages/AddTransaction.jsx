@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { useData } from '../context/DataContext'
 import { TX_TYPES } from '../utils/constants'
 import { CURRENCY_CODES, currencySymbol } from '../utils/currency'
+import { txDate } from '../utils/finance'
 
 const TYPE_ORDER = ['expense', 'income', 'transfer', 'exchange']
 
@@ -12,9 +13,22 @@ function todayInput() {
   return d.toISOString().slice(0, 10)
 }
 
+function dateInput(value) {
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return todayInput()
+  const local = new Date(d)
+  local.setMinutes(local.getMinutes() - local.getTimezoneOffset())
+  return local.toISOString().slice(0, 10)
+}
+
 export default function AddTransaction() {
   const navigate = useNavigate()
-  const { accounts, categories, currency, addTransaction } = useData()
+  const { id } = useParams()
+  const { accounts, categories, allTransactions, currency, addTransaction, updateTransaction } =
+    useData()
+
+  const editing = Boolean(id)
+  const existing = editing ? allTransactions.find((t) => t.id === id) : null
 
   const [type, setType] = useState('expense')
   const [amount, setAmount] = useState('')
@@ -27,6 +41,7 @@ export default function AddTransaction() {
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [prefilled, setPrefilled] = useState(false)
 
   const scopedAccounts = useMemo(
     () => accounts.filter((a) => a.currency === scopeCurrency),
@@ -37,20 +52,49 @@ export default function AddTransaction() {
     [categories, type],
   )
 
-  // Reset dependent selections when type or currency scope changes.
+  // Load the existing transaction into the form once it arrives from Firestore.
+  useEffect(() => {
+    if (!existing || prefilled) return
+    setType(existing.type)
+    setScopeCurrency(existing.currency || existing.fromCurrency || currency)
+    setAmount(String(existing.type === 'exchange' ? existing.fromAmount : existing.amount))
+    if (existing.type === 'exchange') setToAmount(String(existing.toAmount ?? ''))
+    setAccountId(existing.accountId || existing.fromAccountId || '')
+    setToAccountId(existing.toAccountId || '')
+    setCategoryId(existing.categoryId || '')
+    setDate(dateInput(txDate(existing)))
+    setNote(existing.note || '')
+    setPrefilled(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [existing, prefilled])
+
+  // Keep the dependent selections valid as type or currency scope changes.
+  // Selections that are still valid are preserved rather than reset, so loading
+  // an existing transaction for edit doesn't wipe its own account and category.
   useEffect(() => {
     setError('')
+    const keepValid = (list) => (current) =>
+      list.some((item) => item.id === current) ? current : list[0]?.id || ''
+
     if (type === 'income' || type === 'expense') {
-      setAccountId(scopedAccounts[0]?.id || '')
-      setCategoryId(kindCategories[0]?.id || '')
+      setAccountId(keepValid(scopedAccounts))
+      setCategoryId(keepValid(kindCategories))
     } else if (type === 'transfer') {
-      setAccountId(scopedAccounts[0]?.id || '')
-      setToAccountId(scopedAccounts[1]?.id || '')
+      setAccountId(keepValid(scopedAccounts))
+      setToAccountId((current) =>
+        scopedAccounts.some((a) => a.id === current) ? current : scopedAccounts[1]?.id || '',
+      )
     } else if (type === 'exchange') {
-      const idr = accounts.find((a) => a.currency === 'IDR')
-      const ntd = accounts.find((a) => a.currency === 'NTD')
-      setAccountId(idr?.id || '')
-      setToAccountId(ntd?.id || '')
+      setAccountId((current) =>
+        accounts.some((a) => a.id === current)
+          ? current
+          : accounts.find((a) => a.currency === 'IDR')?.id || '',
+      )
+      setToAccountId((current) =>
+        accounts.some((a) => a.id === current)
+          ? current
+          : accounts.find((a) => a.currency === 'NTD')?.id || '',
+      )
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type, scopeCurrency, accounts.length, categories.length])
@@ -106,10 +150,14 @@ export default function AddTransaction() {
       }
     }
 
+    // A repayment stays linked to its debt through an edit.
+    if (existing?.debtId) payload.debtId = existing.debtId
+
     setBusy(true)
     try {
-      await addTransaction(payload)
-      navigate('/')
+      if (editing) await updateTransaction(id, payload)
+      else await addTransaction(payload)
+      navigate(editing ? -1 : '/')
     } catch (err) {
       setError('Could not save. ' + (err?.message || ''))
       setBusy(false)
@@ -118,10 +166,30 @@ export default function AddTransaction() {
 
   const isIE = type === 'income' || type === 'expense'
 
+  // Never let an edit submit before the original has loaded — the form would
+  // otherwise overwrite the transaction with its empty defaults.
+  if (editing && !prefilled) {
+    return (
+      <div className="center-screen">
+        {existing === undefined && allTransactions.length > 0 ? (
+          <div className="empty">
+            That transaction no longer exists.
+            <br />
+            <button className="btn btn-ghost" style={{ marginTop: 12 }} onClick={() => navigate('/history')}>
+              Back to history
+            </button>
+          </div>
+        ) : (
+          <div className="spinner" />
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="page form-page">
       <div className="page-header">
-        <h1 className="page-title">Add</h1>
+        <h1 className="page-title">{editing ? 'Edit' : 'Add'}</h1>
         <button className="btn btn-ghost" onClick={() => navigate(-1)}>
           Cancel
         </button>
@@ -327,7 +395,7 @@ export default function AddTransaction() {
         {error && <div className="error-text">{error}</div>}
 
         <button className="btn btn-primary btn-block" type="submit" disabled={busy} style={{ marginTop: 8 }}>
-          {busy ? 'Saving…' : `Save ${TX_TYPES[type].label}`}
+          {busy ? 'Saving…' : editing ? 'Save changes' : `Save ${TX_TYPES[type].label}`}
         </button>
       </form>
     </div>
