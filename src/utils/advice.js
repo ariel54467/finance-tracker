@@ -1,5 +1,5 @@
 import { formatMoney } from './currency'
-import { expenseByCategory, summarize, txDate } from './finance'
+import { expenseByCategory, isDebtMovement, summarize, txDate } from './finance'
 import { inRange } from './dates'
 
 // Calendar-month range, `offset` months from the reference date (0 = current).
@@ -63,6 +63,7 @@ export function categoryBudgetStatus(currency, transactions, categories, categor
   const spentById = new Map()
   for (const tx of transactions) {
     if (tx.type !== 'expense' || tx.currency !== currency) continue
+    if (isDebtMovement(tx)) continue
     if (!inRange(txDate(tx), range)) continue
     spentById.set(tx.categoryId, (spentById.get(tx.categoryId) || 0) + (Number(tx.amount) || 0))
   }

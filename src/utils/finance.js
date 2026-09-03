@@ -33,14 +33,25 @@ export function totalBalance(currency, accounts, transactions) {
     .reduce((sum, a) => sum + accountBalance(a.id, transactions), 0)
 }
 
+// A transaction tagged with `debtId` moves money in or out of a debt: borrowing
+// from a friend, or paying them back. It is a real cash movement, so balances
+// count it — but it is not income or expense. Borrowed money isn't earnings, and
+// counting it would inflate the savings rate and mislead every budget. Debt
+// movement is reported separately, by the coach.
+export function isDebtMovement(tx) {
+  return Boolean(tx.debtId)
+}
+
 // Income & expense totals for a currency within a date range.
 // Transfers and exchanges are excluded (they don't change net worth within a currency,
 // except the exchange legs which are handled in balances, not income/expense).
+// Debt movements are excluded too — see isDebtMovement above.
 export function summarize(currency, transactions, range) {
   let income = 0
   let expense = 0
   for (const tx of transactions) {
     if (tx.currency !== currency) continue
+    if (isDebtMovement(tx)) continue
     if (range && !inRange(txDate(tx), range)) continue
     if (tx.type === 'income') income += Number(tx.amount) || 0
     else if (tx.type === 'expense') expense += Number(tx.amount) || 0
@@ -53,6 +64,7 @@ export function expenseByCategory(currency, transactions, categories, range) {
   const map = new Map()
   for (const tx of transactions) {
     if (tx.type !== 'expense' || tx.currency !== currency) continue
+    if (isDebtMovement(tx)) continue
     if (range && !inRange(txDate(tx), range)) continue
     const prev = map.get(tx.categoryId) || 0
     map.set(tx.categoryId, prev + (Number(tx.amount) || 0))

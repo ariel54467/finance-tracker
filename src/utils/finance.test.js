@@ -3,6 +3,7 @@ import {
   accountBalance,
   balanceOverTime,
   expenseByCategory,
+  isDebtMovement,
   summarize,
   totalBalance,
   trendData,
@@ -177,6 +178,73 @@ describe('summarize', () => {
       },
     ]
     expect(summarize('IDR', movements, march)).toEqual({ income: 0, expense: 0, net: 0 })
+  })
+})
+
+describe('debt movements', () => {
+  const march = { start: d('2026-03-01'), end: d('2026-03-31T23:59:59.999') }
+
+  // Paying a friend back: money genuinely leaves the account, but it is not
+  // an expense — it settles a liability that already existed.
+  const repayment = {
+    type: 'expense',
+    accountId: 'idr-cash',
+    categoryId: 'food',
+    amount: 1000,
+    currency: 'IDR',
+    debtId: 'debt-andi',
+    date: d('2026-03-10'),
+  }
+
+  // Borrowing from a friend: cash arrives, but it is not income.
+  const borrowing = {
+    type: 'income',
+    accountId: 'idr-cash',
+    categoryId: 'salary',
+    amount: 5000,
+    currency: 'IDR',
+    debtId: 'debt-andi',
+    date: d('2026-03-01'),
+  }
+
+  it('identifies a transaction linked to a debt', () => {
+    expect(isDebtMovement(repayment)).toBe(true)
+    expect(isDebtMovement({ type: 'expense', amount: 10 })).toBe(false)
+  })
+
+  it('still moves the account balance — the cash really left', () => {
+    expect(accountBalance('idr-cash', [borrowing, repayment])).toBe(4000)
+  })
+
+  it('keeps a repayment out of the month expense total', () => {
+    const txs = [
+      { type: 'expense', accountId: 'idr-cash', categoryId: 'food', amount: 300, currency: 'IDR', date: d('2026-03-05') },
+      repayment,
+    ]
+    expect(summarize('IDR', txs, march).expense).toBe(300)
+  })
+
+  it('keeps borrowed money out of income, so the savings rate is not inflated', () => {
+    const txs = [
+      { type: 'income', accountId: 'idr-cash', categoryId: 'salary', amount: 2000, currency: 'IDR', date: d('2026-03-01') },
+      borrowing,
+    ]
+    expect(summarize('IDR', txs, march)).toEqual({ income: 2000, expense: 0, net: 2000 })
+  })
+
+  it('keeps a repayment out of the category breakdown', () => {
+    const txs = [
+      { type: 'expense', accountId: 'idr-cash', categoryId: 'food', amount: 300, currency: 'IDR', date: d('2026-03-05') },
+      repayment,
+    ]
+    const rows = expenseByCategory('IDR', txs, CATEGORIES, march)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].value).toBe(300)
+  })
+
+  it('still counts debt movement in the balance-over-time curve', () => {
+    const buckets = [{ label: 'M', start: d('2026-03-01'), end: d('2026-03-31T23:59:59.999') }]
+    expect(balanceOverTime('IDR', ACCOUNTS, [borrowing, repayment], buckets)[0].balance).toBe(4000)
   })
 })
 

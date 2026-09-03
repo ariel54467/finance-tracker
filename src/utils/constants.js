@@ -53,3 +53,27 @@ export const DEFAULT_ACCOUNTS = [
   { name: 'Cash (NTD)', currency: 'NTD', type: 'cash', color: '#36b888' },
   { name: 'Bank (NTD)', currency: 'NTD', type: 'bank', color: '#4f7ee0' },
 ]
+
+// ---- Debts (informal: friends & family, no interest) ----
+
+export const DEBT_DIRECTIONS = {
+  owe: { key: 'owe', label: 'I owe them', short: 'You owe', emoji: '🔻', sign: -1 },
+  owed: { key: 'owed', label: 'They owe me', short: 'Owed to you', emoji: '🔺', sign: 1 },
+}
+
+export const DEBT_DIRECTION_KEYS = Object.keys(DEBT_DIRECTIONS)
+
+// ---- Recurring bills & income ----
+
+export const FREQUENCIES = {
+  weekly: { key: 'weekly', label: 'Weekly', perMonth: 52 / 12 },
+  monthly: { key: 'monthly', label: 'Monthly', perMonth: 1 },
+  yearly: { key: 'yearly', label: 'Yearly', perMonth: 1 / 12 },
+}
+
+export const FREQUENCY_KEYS = Object.keys(FREQUENCIES)
+
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+// How many days ahead a recurring item counts as "due soon" on Home.
+export const DUE_SOON_DAYS = 3
