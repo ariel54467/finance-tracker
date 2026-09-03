@@ -308,8 +308,10 @@ describe('debtPlan', () => {
 
   it('queues debts so the second starts only after the first clears', () => {
     const plan = debtPlan('IDR', [andi, budi], [], 1000000, REF)
+    // Counted from today: Budi clears in month 1, then Andi's 3,000,000 takes
+    // three more, so Andi is done in month 4 rather than "3 months once started".
     expect(plan.order[0].monthsToClear).toBe(1) // Budi
-    expect(plan.order[1].monthsToClear).toBe(3) // Andi
+    expect(plan.order[1].monthsToClear).toBe(4) // Andi
     expect(plan.monthsToClearAll).toBe(4)
   })
 

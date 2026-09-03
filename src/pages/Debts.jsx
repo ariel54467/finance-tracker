@@ -30,8 +30,23 @@ function DebtForm({ initial, defaultCurrency, onSave, onCancel }) {
   const [dueDate, setDueDate] = useState(toDateInput(initial?.dueDate))
   const [note, setNote] = useState(initial?.note || '')
   const [color, setColor] = useState(initial?.color || PALETTE[0])
+  const [paceMode, setPaceMode] = useState(
+    initial?.planAmount > 0 ? 'amount' : initial?.planPercent > 0 ? 'percent' : 'none',
+  )
+  const [planPercent, setPlanPercent] = useState(initial?.planPercent ?? 20)
+  const [planAmount, setPlanAmount] = useState(initial?.planAmount ?? '')
 
   const valid = person.trim() && Number(principal) > 0
+
+  // Show what the chosen pace actually means before it is saved.
+  const base = Number(principal) || 0
+  const perMonth =
+    paceMode === 'percent'
+      ? (base * (Number(planPercent) || 0)) / 100
+      : paceMode === 'amount'
+        ? Number(planAmount) || 0
+        : 0
+  const monthsAtPace = perMonth > 0 ? Math.ceil(base / perMonth) : null
 
   return (
     <div className="card" style={{ marginBottom: 12 }}>
@@ -104,6 +119,92 @@ function DebtForm({ initial, defaultCurrency, onSave, onCancel }) {
         </p>
       </div>
 
+      {direction === 'owe' && (
+        <div className="field">
+          <label>How much will you pay back each month?</label>
+          <div className="segmented full">
+            <button
+              type="button"
+              className={paceMode === 'none' ? 'active' : ''}
+              onClick={() => setPaceMode('none')}
+            >
+              Whatever's spare
+            </button>
+            <button
+              type="button"
+              className={paceMode === 'percent' ? 'active' : ''}
+              onClick={() => setPaceMode('percent')}
+            >
+              A percentage
+            </button>
+            <button
+              type="button"
+              className={paceMode === 'amount' ? 'active' : ''}
+              onClick={() => setPaceMode('amount')}
+            >
+              Fixed amount
+            </button>
+          </div>
+
+          {paceMode === 'percent' && (
+            <div style={{ marginTop: 10 }}>
+              <div className="pace-row">
+                <input
+                  className="input"
+                  type="number"
+                  min="1"
+                  max="100"
+                  inputMode="decimal"
+                  value={planPercent}
+                  onChange={(e) => setPlanPercent(e.target.value)}
+                />
+                <span className="pace-unit">% a month</span>
+              </div>
+              <div className="chip-grid" style={{ marginTop: 8 }}>
+                {[10, 20, 25, 50].map((p) => (
+                  <button
+                    type="button"
+                    key={p}
+                    className={`chip ${Number(planPercent) === p ? 'active' : ''}`}
+                    onClick={() => setPlanPercent(p)}
+                  >
+                    {p}% · {Math.ceil(100 / p)} months
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {paceMode === 'amount' && (
+            <input
+              className="input"
+              style={{ marginTop: 10 }}
+              type="number"
+              min="0"
+              step="any"
+              inputMode="decimal"
+              value={planAmount}
+              onChange={(e) => setPlanAmount(e.target.value)}
+              placeholder={`${currencySymbol(currency)} 0 a month`}
+            />
+          )}
+
+          <p className="muted" style={{ fontSize: '0.78rem', marginTop: 8 }}>
+            {paceMode === 'none' ? (
+              <>The app will put whatever you have spare toward this, clearing it as fast as it can.</>
+            ) : perMonth > 0 && base > 0 ? (
+              <>
+                {formatMoney(perMonth, currency)} a month — paid off in {monthsAtPace}{' '}
+                {monthsAtPace === 1 ? 'month' : 'months'}. This is your own pace, not a charge;
+                you never pay back more than you borrowed.
+              </>
+            ) : (
+              <>Set an amount to see how long it takes.</>
+            )}
+          </p>
+        </div>
+      )}
+
       <div className="field">
         <label>Note (optional)</label>
         <input
@@ -145,6 +246,8 @@ function DebtForm({ initial, defaultCurrency, onSave, onCancel }) {
               dueDate: dueDate || null,
               note: note.trim(),
               color,
+              planPercent: paceMode === 'percent' ? Number(planPercent) || null : null,
+              planAmount: paceMode === 'amount' ? Number(planAmount) || null : null,
             })
           }
         >
@@ -438,11 +541,21 @@ export default function Debts() {
         <>
           <h2 className="section-title">Your payoff plan</h2>
           <div className="card plan-card">
-            {plan.feasible ? (
+            {plan.clearAllDate ? (
               <p className="plan-lead">
-                Putting <b>{formatMoney(plan.monthlySurplus, currency)}</b> a month toward debt
-                clears everything by{' '}
-                <b>{plan.clearAllDate.toLocaleDateString(undefined, { dateStyle: 'medium' })}</b>.
+                {plan.committed > 0 ? (
+                  <>
+                    You've committed <b>{formatMoney(plan.committed, currency)}</b> a month.
+                    Everything is clear by{' '}
+                    <b>{plan.clearAllDate.toLocaleDateString(undefined, { dateStyle: 'medium' })}</b>.
+                  </>
+                ) : (
+                  <>
+                    Putting <b>{formatMoney(plan.monthlySurplus, currency)}</b> a month toward debt
+                    clears everything by{' '}
+                    <b>{plan.clearAllDate.toLocaleDateString(undefined, { dateStyle: 'medium' })}</b>.
+                  </>
+                )}
               </p>
             ) : (
               <p className="plan-lead">
@@ -450,6 +563,14 @@ export default function Debts() {
                 <b>{formatMoney(plan.requiredMonthly || plan.totalOutstanding / 6, currency)}</b> a
                 month would start clearing {formatMoney(plan.totalOutstanding, currency)}.
               </p>
+            )}
+
+            {plan.overcommitted && (
+              <div className="banner banner-warn" style={{ marginTop: 0, marginBottom: 14 }}>
+                ⚖️ You've promised {formatMoney(plan.committed, currency)} a month but only have{' '}
+                {formatMoney(plan.monthlySurplus, currency)} spare — {formatMoney(plan.shortBy, currency)}
+                {' '}short. Either slow the pace or free up the difference.
+              </div>
             )}
 
             <ol className="plan-list">
@@ -461,6 +582,12 @@ export default function Debts() {
                       {step.person} · {formatMoney(step.outstanding, currency)}
                     </div>
                     <div className="muted plan-when">
+                      {step.planned && (
+                        <span className="pace-tag">
+                          {step.planPercent ? `${step.planPercent}% a month` : 'your pace'} ·{' '}
+                          {formatMoney(step.perMonth, currency)}
+                        </span>
+                      )}
                       {step.clearDate
                         ? `Clears ${step.clearDate.toLocaleDateString(undefined, { dateStyle: 'medium' })} · ${step.monthsToClear} ${step.monthsToClear === 1 ? 'month' : 'months'}`
                         : 'Needs money set aside first'}

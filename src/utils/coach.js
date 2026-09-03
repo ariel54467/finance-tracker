@@ -235,6 +235,21 @@ function sortDebts(a, b) {
 }
 
 // Given what you can spare each month, when does each debt clear?
+// What you've committed to paying this debt each month, if anything.
+//
+// A percentage is taken of the original amount, not the shrinking balance -
+// otherwise each payment gets smaller and the debt never actually clears. So
+// "20% a month" means five equal payments, which is what people mean by it.
+//
+// There is no interest anywhere in here. These are debts between friends: the
+// percentage is your own repayment pace, never a charge on top.
+export function plannedMonthlyPayment(item) {
+  const percent = Number(item.debt?.planPercent) || 0
+  if (percent > 0) return (item.gross * percent) / 100
+  const amount = Number(item.debt?.planAmount) || 0
+  return amount > 0 ? amount : null
+}
+
 export function debtPlan(currency, debts, transactions, monthlySurplus, ref = new Date()) {
   const summary = debtSummary(currency, debts, transactions, ref)
   const queue = summary.open.filter((i) => i.direction === 'owe' && i.outstanding > 0)
@@ -246,40 +261,91 @@ export function debtPlan(currency, debts, transactions, monthlySurplus, ref = ne
       order: [],
       totalOutstanding: 0,
       monthlySurplus: surplus,
+      committed: 0,
       feasible: true,
+      overcommitted: false,
       monthsToClearAll: 0,
       clearAllDate: null,
       clearsEverythingOnTime: true,
+      requiredMonthly: 0,
     }
   }
 
-  // Pay the queue in order, putting the whole surplus behind one debt at a time.
-  let monthsElapsed = 0
-  const order = queue.map((item) => {
-    const monthsForThis = surplus > 0 ? Math.ceil(item.outstanding / surplus) : Infinity
-    monthsElapsed += monthsForThis
-    const clearDate =
-      surplus > 0 ? new Date(ref.getFullYear(), ref.getMonth() + monthsElapsed, ref.getDate()) : null
+  const dateAfter = (months) =>
+    new Date(ref.getFullYear(), ref.getMonth() + months, ref.getDate())
+
+  // Debts you've set a pace for are paid in parallel: each is its own promise,
+  // and you keep all of them every month rather than one at a time.
+  const planned = []
+  const unplanned = []
+  for (const item of queue) {
+    const perMonth = plannedMonthlyPayment(item)
+    if (perMonth !== null) planned.push({ item, perMonth })
+    else unplanned.push(item)
+  }
+
+  const committed = planned.reduce((sum, p) => sum + Math.min(p.perMonth, p.item.outstanding), 0)
+
+  const plannedRows = planned.map(({ item, perMonth }) => {
+    const months = Math.ceil(item.outstanding / perMonth)
+    const clearDate = dateAfter(months)
     return {
       ...item,
-      monthsToClear: monthsForThis,
+      planned: true,
+      perMonth,
+      planPercent: Number(item.debt.planPercent) || null,
+      monthsToClear: months,
+      clearDate,
+      lateBy: item.dueDate && clearDate > item.dueDate ? daysBetween(item.dueDate, clearDate) : 0,
+    }
+  })
+
+  // Whatever is left over after keeping those promises goes to the rest, one at
+  // a time, soonest-due and smallest first.
+  const spare = Math.max(0, surplus - committed)
+  let monthsElapsed = 0
+  const unplannedRows = unplanned.map((item) => {
+    // monthsToClear counts from today, not from when this debt's turn starts, so
+    // it always agrees with clearDate and reads the way a person would say it.
+    if (spare > 0) monthsElapsed += Math.ceil(item.outstanding / spare)
+    const months = spare > 0 ? monthsElapsed : Infinity
+    const clearDate = spare > 0 ? dateAfter(months) : null
+    return {
+      ...item,
+      planned: false,
+      perMonth: spare > 0 ? spare : null,
+      planPercent: null,
+      monthsToClear: months,
       clearDate,
       // Missing a due date isn't a miss; only a dated debt can be late.
       lateBy: item.dueDate && clearDate && clearDate > item.dueDate ? daysBetween(item.dueDate, clearDate) : 0,
     }
   })
 
-  const monthsToClearAll = surplus > 0 ? monthsElapsed : Infinity
+  const order = [...plannedRows, ...unplannedRows].sort(sortDebts)
+  const datedRows = order.filter((o) => o.clearDate)
+  const everythingClears = order.every((o) => o.clearDate)
+  const clearAllDate = everythingClears && datedRows.length
+    ? datedRows.reduce((latest, o) => (o.clearDate > latest ? o.clearDate : latest), datedRows[0].clearDate)
+    : null
+
   return {
     order,
     totalOutstanding,
     monthlySurplus: surplus,
-    feasible: surplus > 0,
-    monthsToClearAll,
-    clearAllDate: surplus > 0 ? order[order.length - 1].clearDate : null,
+    // What you've promised per month across every debt with a set pace.
+    committed,
+    // Promising more than you have doesn't make the money appear - say so.
+    overcommitted: committed > surplus,
+    shortBy: Math.max(0, committed - surplus),
+    feasible: surplus > 0 || committed > 0,
+    monthsToClearAll: everythingClears
+      ? order.reduce((max, o) => Math.max(max, o.monthsToClear), 0)
+      : Infinity,
+    clearAllDate,
     clearsEverythingOnTime: order.every((o) => o.lateBy === 0),
     // What it would take to clear everything by the soonest due date.
-    requiredMonthly: requiredMonthlyForDueDates(queue, ref),
+    requiredMonthly: requiredMonthlyForDueDates(unplanned, ref),
   }
 }
 
@@ -330,9 +396,10 @@ export function safeToSpend({
   const goal = Number(savingsTarget) || 0
   const savingsRemaining = goal > 0 ? Math.max(0, goal - savedThisMonth) : 0
 
-  // One month's share of what you owe, so the plan is paced rather than a lump.
+  // Money promised to people is not money you can spend. A pace you set yourself
+  // counts first; for debts without one, fall back to what the agreed dates need.
   const plan = debtPlan(currency, debts, transactions, 0, ref)
-  const debtDue = plan.requiredMonthly || 0
+  const debtDue = plan.committed + (plan.requiredMonthly || 0)
 
   const available =
     balance + committed.income - committed.expense - earmarked - savingsRemaining - debtDue
