@@ -2,8 +2,11 @@ import { firebaseApp, isFirebaseConfigured } from './firebase'
 
 // Firebase AI Logic ships inside the Firebase SDK, so the chat needs no backend
 // of its own. The Gemini Developer API backend has a free tier and no billing
-// requirement. Provision it once with: npx firebase-tools init ailogic
-// Without that step the SDK returns PERMISSION_DENIED.
+// requirement. Provision it once with: npm run fb:ai
+// Without that step the SDK returns PERMISSION_DENIED. That command itself fails
+// with TOS_REQUIRED until the Generative Language API terms are accepted, in the
+// browser, on the same Google account the Firebase CLI is signed in as:
+// https://console.cloud.google.com/terms/generative-language-api
 export const MODEL = 'gemini-3.7-flash'
 
 export const isAiAvailable = isFirebaseConfigured
@@ -55,8 +58,13 @@ async function model() {
 // Turns an SDK failure into something worth showing a person.
 export function describeAiError(error) {
   const message = String(error?.message || error || '')
+  // Google gates the Gemini API behind a terms acceptance that can only happen in
+  // a browser, on the same account the Firebase CLI is signed in as.
+  if (/TOS|terms of service/i.test(message)) {
+    return 'Google needs you to accept the Generative Language API terms first, at console.cloud.google.com/terms/generative-language-api — signed in as the same Google account the Firebase CLI uses. Then run "npm run fb:ai".'
+  }
   if (/PERMISSION_DENIED|403/.test(message)) {
-    return 'The AI service isn\'t enabled for this Firebase project yet. Run "npx firebase-tools init ailogic" once to switch it on.'
+    return 'The AI service isn\'t enabled for this Firebase project yet. Run "npm run fb:ai" once to switch it on.'
   }
   if (/quota|RESOURCE_EXHAUSTED|429/i.test(message)) {
     return 'The AI has hit its rate limit for now. Your plan and figures above are unaffected — try the chat again in a minute.'

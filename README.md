@@ -152,7 +152,13 @@ to push `firestore.rules` — it overwrites whatever rules are live.
 
 The Coach page works fully without this — the setup below only adds the chat box.
 
-1. Provision Firebase AI Logic once (this enables the Gemini Developer API):
+1. Accept Google's [Generative Language API terms](https://console.cloud.google.com/terms/generative-language-api?project=financetracker-56832)
+   in a browser, signed in as **the same Google account the Firebase CLI uses**
+   (check with `npm.cmd exec -- firebase login:list`). Step 2 fails with
+   `TOS_REQUIRED` until this is done, and accepting it on a different account
+   fails in exactly the same way.
+
+2. Provision Firebase AI Logic once (this enables the Gemini Developer API):
 
 ```powershell
 npm.cmd run fb:ai
@@ -160,7 +166,7 @@ npm.cmd run fb:ai
 
 Without it the SDK returns `PERMISSION_DENIED`.
 
-2. Open **Coach** in the app and press **Turn on AI chat**.
+3. Open **Coach** in the app and press **Turn on AI chat**.
 
 The model is `gemini-3.7-flash` (free tier, no billing required), set in
 `src/lib/ai.js`. Transaction notes are withheld by default; there is a toggle on
