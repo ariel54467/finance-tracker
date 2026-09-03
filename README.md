@@ -133,6 +133,21 @@ npm.cmd run preview  # preview the production build
 npm.cmd test         # run the money-math tests
 ```
 
+## Deploy
+
+```powershell
+npm.cmd run deploy           # build + deploy the site
+npm.cmd run deploy:preview   # build + deploy to a temporary preview URL
+npm.cmd run deploy:rules     # push firestore.rules only
+npm.cmd run deploy:all       # site + Firestore rules together
+```
+
+`firebase-tools` is a devDependency, so these need no global install and no `npx`.
+Sign in once with `npm.cmd run fb:login`.
+
+`deploy` is deliberately hosting-only. Use `deploy:all` when you actually intend
+to push `firestore.rules` — it overwrites whatever rules are live.
+
 ## AI chat setup (optional)
 
 The Coach page works fully without this — the setup below only adds the chat box.
@@ -140,7 +155,7 @@ The Coach page works fully without this — the setup below only adds the chat b
 1. Provision Firebase AI Logic once (this enables the Gemini Developer API):
 
 ```powershell
-npx -y firebase-tools@latest init ailogic
+npm.cmd run fb:ai
 ```
 
 Without it the SDK returns `PERMISSION_DENIED`.
@@ -156,11 +171,4 @@ the Coach page to include them.
 > extract it and spend your Gemini quota. Firebase documents App Check as a
 > requirement for using AI Logic safely.
 
-## Deploy
 
-```powershell
-npm.cmd run build
-npx -y firebase-tools@latest deploy
-```
-
-`firebase.json` deploys hosting **and** the Firestore rules in `firestore.rules`.
