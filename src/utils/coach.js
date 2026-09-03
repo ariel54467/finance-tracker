@@ -1,0 +1,728 @@
+import { FREQUENCIES } from './constants'
+import { formatMoney } from './currency'
+import { generateAdvice, monthRange } from './advice'
+import { expenseByCategory, summarize, totalBalance, txDate } from './finance'
+
+// The coach engine. Every number the app or the AI ever states about your money
+// is computed here, deterministically. The AI is only allowed to phrase these
+// results — it never calculates. Pure functions, no React, no network.
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+// Normalizes a Firestore Timestamp / ISO string / Date into a JS Date.
+export function asDate(value) {
+  if (!value) return null
+  if (value instanceof Date) return value
+  if (typeof value?.toDate === 'function') return value.toDate()
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+function startOfDay(d) {
+  const x = new Date(d)
+  x.setHours(0, 0, 0, 0)
+  return x
+}
+
+function endOfDay(d) {
+  const x = new Date(d)
+  x.setHours(23, 59, 59, 999)
+  return x
+}
+
+// Whole days from `a` to `b`, positive when b is later.
+export function daysBetween(a, b) {
+  return Math.round((startOfDay(b).getTime() - startOfDay(a).getTime()) / DAY_MS)
+}
+
+// ---------------------------------------------------------------- recurring
+
+// Every date a recurring rule fires within [from, to], inclusive.
+// A monthly rule on the 31st fires on the 28th in February — clamped, never skipped.
+export function occurrencesBetween(rule, from, to) {
+  const out = []
+  if (!rule || rule.active === false) return out
+
+  const ruleStart = asDate(rule.startDate)
+  const ruleEnd = asDate(rule.endDate)
+  const lower = startOfDay(ruleStart && ruleStart > from ? ruleStart : from)
+  const upper = endOfDay(ruleEnd && ruleEnd < to ? ruleEnd : to)
+  if (lower > upper) return out
+
+  const frequency = rule.frequency || 'monthly'
+
+  if (frequency === 'weekly') {
+    const weekday = Number(rule.weekday ?? (ruleStart ? ruleStart.getDay() : 1))
+    const cursor = new Date(lower)
+    cursor.setDate(cursor.getDate() + ((weekday - cursor.getDay() + 7) % 7))
+    while (cursor <= upper) {
+      out.push(new Date(cursor))
+      cursor.setDate(cursor.getDate() + 7)
+    }
+    return out
+  }
+
+  if (frequency === 'yearly') {
+    const base = ruleStart || lower
+    const month = Number(rule.month ?? base.getMonth())
+    const dayOfMonth = Number(rule.dayOfMonth ?? base.getDate())
+    for (let y = lower.getFullYear(); ; y++) {
+      const daysInMonth = new Date(y, month + 1, 0).getDate()
+      const occ = new Date(y, month, Math.min(dayOfMonth, daysInMonth))
+      if (occ > upper) break
+      if (occ >= lower) out.push(occ)
+    }
+    return out
+  }
+
+  // monthly
+  const dayOfMonth = Number(rule.dayOfMonth ?? (ruleStart ? ruleStart.getDate() : 1))
+  let y = lower.getFullYear()
+  let m = lower.getMonth()
+  for (;;) {
+    const daysInMonth = new Date(y, m + 1, 0).getDate()
+    const occ = new Date(y, m, Math.min(dayOfMonth, daysInMonth))
+    if (occ > upper) break
+    if (occ >= lower) out.push(occ)
+    m += 1
+    if (m > 11) {
+      m = 0
+      y += 1
+    }
+  }
+  return out
+}
+
+// What a rule costs per month on average, for comparing a yearly bill to a weekly one.
+export function monthlyEquivalent(rule) {
+  const per = FREQUENCIES[rule.frequency]?.perMonth ?? 1
+  return (Number(rule.amount) || 0) * per
+}
+
+// The next time a rule fires on or after `ref`.
+export function nextOccurrence(rule, ref = new Date()) {
+  const horizon = new Date(ref)
+  horizon.setFullYear(horizon.getFullYear() + 2)
+  return occurrencesBetween(rule, ref, horizon)[0] || null
+}
+
+// Recurring items that have already come due but haven't been posted to the ledger.
+// Forecast-only by default: these are surfaced for one-tap confirmation rather than
+// written automatically, because a bill's real amount often differs from the plan.
+export function dueRecurring(currency, recurring, ref = new Date()) {
+  const today = endOfDay(ref)
+  return recurring
+    .filter((r) => r.currency === currency && r.active !== false)
+    .map((r) => {
+      const since = asDate(r.lastPostedAt) || asDate(r.startDate) || new Date(0)
+      const from = new Date(since.getTime() + DAY_MS)
+      const pending = occurrencesBetween(r, from, today)
+      return { rule: r, occurrences: pending, latest: pending[pending.length - 1] || null }
+    })
+    .filter((d) => d.occurrences.length > 0)
+}
+
+// Committed money still to move between `ref` and the end of the month.
+export function committedOutflows(currency, recurring, ref = new Date()) {
+  const { end } = monthRange(0, ref)
+  const from = new Date(ref)
+  const items = []
+  let expense = 0
+  let income = 0
+
+  for (const rule of recurring) {
+    if (rule.currency !== currency || rule.active === false) continue
+    for (const date of occurrencesBetween(rule, from, end)) {
+      const amount = Number(rule.amount) || 0
+      items.push({ rule, date, amount, kind: rule.kind })
+      if (rule.kind === 'income') income += amount
+      else expense += amount
+    }
+  }
+
+  items.sort((a, b) => a.date - b.date)
+  return { items, expense, income, net: income - expense }
+}
+
+// ---------------------------------------------------------------- debts
+
+// A transaction tagged with a debt either grows it or shrinks it, depending on
+// which way the debt runs. Borrowing more from someone you already owe grows it;
+// paying them back shrinks it. For money owed *to* you it is the other way round.
+function movementDelta(tx, direction) {
+  const amount = Number(tx.amount) || 0
+  if (direction === 'owed') return tx.type === 'expense' ? amount : -amount
+  return tx.type === 'income' ? amount : -amount
+}
+
+// Outstanding balance per debt, derived from the ledger — never stored.
+export function debtSummary(currency, debts, transactions, ref = new Date()) {
+  const byDebt = new Map()
+  for (const tx of transactions) {
+    if (!tx.debtId) continue
+    if (!byDebt.has(tx.debtId)) byDebt.set(tx.debtId, [])
+    byDebt.get(tx.debtId).push(tx)
+  }
+
+  const items = debts
+    .filter((debt) => debt.currency === currency)
+    .map((debt) => {
+      const movements = byDebt.get(debt.id) || []
+      const principal = Number(debt.principal) || 0
+      let borrowed = 0
+      let repaid = 0
+      for (const tx of movements) {
+        const delta = movementDelta(tx, debt.direction)
+        if (delta >= 0) borrowed += delta
+        else repaid += -delta
+      }
+      const gross = principal + borrowed
+      const outstanding = Math.max(0, gross - repaid)
+      const dueDate = asDate(debt.dueDate)
+      const settled = Boolean(debt.settledAt) || outstanding === 0
+
+      return {
+        debt,
+        person: debt.person,
+        direction: debt.direction,
+        currency,
+        principal,
+        gross,
+        repaid: Math.min(repaid, gross),
+        outstanding,
+        pct: gross > 0 ? Math.round(((gross - outstanding) / gross) * 100) : 100,
+        settled,
+        dueDate,
+        dueInDays: dueDate ? daysBetween(ref, dueDate) : null,
+        overdue: Boolean(dueDate) && !settled && dueDate < startOfDay(ref),
+        movements: movements.length,
+      }
+    })
+
+  const open = items.filter((i) => !i.settled)
+  const totalOwe = open.filter((i) => i.direction === 'owe').reduce((s, i) => s + i.outstanding, 0)
+  const totalOwed = open.filter((i) => i.direction === 'owed').reduce((s, i) => s + i.outstanding, 0)
+
+  return {
+    items: items.sort(sortDebts),
+    open: open.sort(sortDebts),
+    settled: items.filter((i) => i.settled),
+    totalOwe,
+    totalOwed,
+    net: totalOwed - totalOwe,
+    overdue: open.filter((i) => i.overdue),
+  }
+}
+
+// Soonest due first (dated debts before undated), then smallest balance.
+// With no interest to chase, the only real levers are the promise you made and
+// the momentum of clearing a whole debt — so this is a snowball, deliberately.
+function sortDebts(a, b) {
+  if (a.settled !== b.settled) return a.settled ? 1 : -1
+  if (a.dueDate && b.dueDate) {
+    if (a.dueDate.getTime() !== b.dueDate.getTime()) return a.dueDate - b.dueDate
+  } else if (a.dueDate || b.dueDate) {
+    return a.dueDate ? -1 : 1
+  }
+  return a.outstanding - b.outstanding
+}
+
+// Given what you can spare each month, when does each debt clear?
+export function debtPlan(currency, debts, transactions, monthlySurplus, ref = new Date()) {
+  const summary = debtSummary(currency, debts, transactions, ref)
+  const queue = summary.open.filter((i) => i.direction === 'owe' && i.outstanding > 0)
+  const surplus = Math.max(0, Number(monthlySurplus) || 0)
+  const totalOutstanding = queue.reduce((s, i) => s + i.outstanding, 0)
+
+  if (!queue.length) {
+    return {
+      order: [],
+      totalOutstanding: 0,
+      monthlySurplus: surplus,
+      feasible: true,
+      monthsToClearAll: 0,
+      clearAllDate: null,
+      clearsEverythingOnTime: true,
+    }
+  }
+
+  // Pay the queue in order, putting the whole surplus behind one debt at a time.
+  let monthsElapsed = 0
+  const order = queue.map((item) => {
+    const monthsForThis = surplus > 0 ? Math.ceil(item.outstanding / surplus) : Infinity
+    monthsElapsed += monthsForThis
+    const clearDate =
+      surplus > 0 ? new Date(ref.getFullYear(), ref.getMonth() + monthsElapsed, ref.getDate()) : null
+    return {
+      ...item,
+      monthsToClear: monthsForThis,
+      clearDate,
+      // Missing a due date isn't a miss; only a dated debt can be late.
+      lateBy: item.dueDate && clearDate && clearDate > item.dueDate ? daysBetween(item.dueDate, clearDate) : 0,
+    }
+  })
+
+  const monthsToClearAll = surplus > 0 ? monthsElapsed : Infinity
+  return {
+    order,
+    totalOutstanding,
+    monthlySurplus: surplus,
+    feasible: surplus > 0,
+    monthsToClearAll,
+    clearAllDate: surplus > 0 ? order[order.length - 1].clearDate : null,
+    clearsEverythingOnTime: order.every((o) => o.lateBy === 0),
+    // What it would take to clear everything by the soonest due date.
+    requiredMonthly: requiredMonthlyForDueDates(queue, ref),
+  }
+}
+
+// The monthly amount needed to meet every dated debt by its due date.
+function requiredMonthlyForDueDates(queue, ref) {
+  let required = 0
+  let cumulative = 0
+  for (const item of queue) {
+    cumulative += item.outstanding
+    if (!item.dueDate) continue
+    const months = Math.max(1, monthsUntil(ref, item.dueDate))
+    required = Math.max(required, cumulative / months)
+  }
+  return required
+}
+
+function monthsUntil(from, to) {
+  return (to.getFullYear() - from.getFullYear()) * 12 + (to.getMonth() - from.getMonth())
+}
+
+// ---------------------------------------------------------------- safe to spend
+
+// What's genuinely free to spend before month end, once everything already
+// promised is set aside: bills still to land, this month's debt repayment, and
+// whatever is left of the savings goal.
+export function safeToSpend({
+  currency,
+  accounts,
+  transactions,
+  recurring,
+  debts,
+  budget,
+  savingsTarget,
+  ref = new Date(),
+}) {
+  const balance = totalBalance(currency, accounts, transactions)
+  const committed = committedOutflows(currency, recurring, ref)
+  const month = summarize(currency, transactions, monthRange(0, ref))
+
+  const goal = Number(savingsTarget) || 0
+  const savingsRemaining = goal > 0 ? Math.max(0, goal - month.net) : 0
+
+  // One month's share of what you owe, so the plan is paced rather than a lump.
+  const plan = debtPlan(currency, debts, transactions, 0, ref)
+  const debtDue = plan.requiredMonthly || 0
+
+  const available = balance + committed.income - committed.expense - savingsRemaining - debtDue
+  const { end } = monthRange(0, ref)
+  const daysLeft = Math.max(1, daysBetween(ref, end) + 1)
+
+  // The budget, if set, is a second ceiling — never suggest spending past it.
+  const limit = Number(budget) || 0
+  const budgetRemaining = limit > 0 ? limit - month.expense : Infinity
+  const amount = Math.min(available, budgetRemaining)
+
+  return {
+    amount,
+    available,
+    balance,
+    committedExpense: committed.expense,
+    committedIncome: committed.income,
+    committedItems: committed.items,
+    savingsRemaining,
+    debtDue,
+    budgetRemaining: Number.isFinite(budgetRemaining) ? budgetRemaining : null,
+    daysLeft,
+    perDay: amount > 0 ? amount / daysLeft : 0,
+    tight: amount <= 0,
+    limitedBy: amount === budgetRemaining && budgetRemaining < available ? 'budget' : 'cash',
+  }
+}
+
+// ---------------------------------------------------------------- forecast
+
+// Projects the balance forward, applying recurring items on the days they fall.
+// Flags the first date the balance would go negative.
+export function cashflowForecast({
+  currency,
+  accounts,
+  transactions,
+  recurring,
+  months = 6,
+  ref = new Date(),
+}) {
+  const start = startOfDay(ref)
+  const horizon = new Date(start.getFullYear(), start.getMonth() + months + 1, 0, 23, 59, 59, 999)
+
+  const events = []
+  for (const rule of recurring) {
+    if (rule.currency !== currency || rule.active === false) continue
+    const amount = Number(rule.amount) || 0
+    for (const date of occurrencesBetween(rule, start, horizon)) {
+      events.push({ date, delta: rule.kind === 'income' ? amount : -amount, rule })
+    }
+  }
+  events.sort((a, b) => a.date - b.date)
+
+  let balance = totalBalance(currency, accounts, transactions)
+  const points = [{ date: new Date(start), label: 'Now', balance }]
+  let lowest = { date: new Date(start), balance }
+  let firstNegative = null
+  let cursor = 0
+
+  for (let m = 0; m < months; m++) {
+    const monthEnd = new Date(start.getFullYear(), start.getMonth() + m + 1, 0, 23, 59, 59, 999)
+    while (cursor < events.length && events[cursor].date <= monthEnd) {
+      balance += events[cursor].delta
+      if (balance < lowest.balance) lowest = { date: events[cursor].date, balance }
+      if (balance < 0 && !firstNegative) firstNegative = { date: events[cursor].date, balance }
+      cursor += 1
+    }
+    points.push({
+      date: monthEnd,
+      label: monthEnd.toLocaleDateString(undefined, { month: 'short' }),
+      balance,
+    })
+  }
+
+  return {
+    points,
+    endBalance: balance,
+    lowest,
+    firstNegative,
+    goesNegative: Boolean(firstNegative),
+    monthlyNet: recurring
+      .filter((r) => r.currency === currency && r.active !== false)
+      .reduce((s, r) => s + (r.kind === 'income' ? monthlyEquivalent(r) : -monthlyEquivalent(r)), 0),
+  }
+}
+
+// ---------------------------------------------------------------- anomalies
+
+function median(values) {
+  if (!values.length) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+// Categories spending materially more this month than their own recent norm.
+// Compared against each category's own median, so a naturally large category
+// like rent doesn't read as an anomaly just for being large.
+export function spendingAnomalies(
+  currency,
+  transactions,
+  categories,
+  { lookback = 3, threshold = 1.4, ref = new Date() } = {},
+) {
+  const current = new Map(
+    expenseByCategory(currency, transactions, categories, monthRange(0, ref)).map((row) => [
+      row.name,
+      row.value,
+    ]),
+  )
+
+  const history = new Map()
+  for (let i = 1; i <= lookback; i++) {
+    for (const row of expenseByCategory(currency, transactions, categories, monthRange(-i, ref))) {
+      if (!history.has(row.name)) history.set(row.name, [])
+      history.get(row.name).push(row.value)
+    }
+  }
+
+  const out = []
+  for (const [name, value] of current) {
+    const past = history.get(name) || []
+    // Needs at least two prior months, or one unusual month reads as the norm.
+    if (past.length < 2) continue
+    const norm = median(past)
+    if (norm <= 0) continue
+    const ratio = value / norm
+    if (ratio < threshold) continue
+    out.push({
+      name,
+      value,
+      normal: norm,
+      ratio,
+      excess: value - norm,
+      pct: Math.round((ratio - 1) * 100),
+    })
+  }
+  return out.sort((a, b) => b.excess - a.excess)
+}
+
+// ---------------------------------------------------------------- context
+
+// One compact, factual snapshot of the finances — the AI's only source of truth.
+// Every money figure carries a pre-formatted `display` string so the model can
+// quote it verbatim instead of formatting (or miscalculating) it itself.
+export function buildCoachContext({
+  currency,
+  accounts,
+  categories,
+  transactions,
+  recurring = [],
+  debts = [],
+  settings = {},
+  includeNotes = false,
+  ref = new Date(),
+}) {
+  const money = (value) => ({ amount: Math.round(value), display: formatMoney(value, currency) })
+
+  const budget = Number(settings.budgets?.[currency]) || 0
+  const savingsTarget = Number(settings.savingsTargets?.[currency]) || 0
+  const month = summarize(currency, transactions, monthRange(0, ref))
+  const previous = summarize(currency, transactions, monthRange(-1, ref))
+
+  const debtInfo = debtSummary(currency, debts, transactions, ref)
+  const sts = safeToSpend({
+    currency, accounts, transactions, recurring, debts, budget, savingsTarget, ref,
+  })
+  const plan = debtPlan(currency, debts, transactions, Math.max(0, sts.available), ref)
+  const forecast = cashflowForecast({ currency, accounts, transactions, recurring, months: 6, ref })
+  const anomalies = spendingAnomalies(currency, transactions, categories, { ref })
+  const topCategories = expenseByCategory(currency, transactions, categories, monthRange(0, ref))
+
+  return {
+    generatedAt: ref.toISOString(),
+    currency,
+    today: ref.toLocaleDateString(undefined, { dateStyle: 'full' }),
+    daysLeftInMonth: sts.daysLeft,
+
+    balance: money(sts.balance),
+    thisMonth: {
+      income: money(month.income),
+      expense: money(month.expense),
+      net: money(month.net),
+    },
+    lastMonth: {
+      income: money(previous.income),
+      expense: money(previous.expense),
+      net: money(previous.net),
+    },
+
+    budget: budget > 0
+      ? { limit: money(budget), spent: money(month.expense), remaining: money(budget - month.expense) }
+      : null,
+    savingsGoal: savingsTarget > 0
+      ? { target: money(savingsTarget), saved: money(month.net), remaining: money(sts.savingsRemaining) }
+      : null,
+
+    safeToSpend: {
+      total: money(sts.amount),
+      perDay: money(sts.perDay),
+      limitedBy: sts.limitedBy,
+      tight: sts.tight,
+      setAside: {
+        upcomingBills: money(sts.committedExpense),
+        expectedIncome: money(sts.committedIncome),
+        savingsGoal: money(sts.savingsRemaining),
+        debtRepayment: money(sts.debtDue),
+      },
+    },
+
+    topExpenseCategories: topCategories.slice(0, 6).map((c) => ({
+      name: c.name,
+      ...money(c.value),
+      shareOfSpending: month.expense > 0 ? `${Math.round((c.value / month.expense) * 100)}%` : '0%',
+    })),
+
+    unusualSpending: anomalies.slice(0, 3).map((a) => ({
+      name: a.name,
+      ...money(a.value),
+      usual: money(a.normal).display,
+      higherBy: `${a.pct}%`,
+    })),
+
+    debts: {
+      youOwe: money(debtInfo.totalOwe),
+      owedToYou: money(debtInfo.totalOwed),
+      overdueCount: debtInfo.overdue.length,
+      open: debtInfo.open.map((d) => ({
+        person: d.person,
+        direction: d.direction === 'owe' ? 'you owe them' : 'they owe you',
+        outstanding: money(d.outstanding).display,
+        originalAmount: money(d.gross).display,
+        repaidSoFar: money(d.repaid).display,
+        percentCleared: `${d.pct}%`,
+        dueDate: d.dueDate ? d.dueDate.toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'no due date',
+        overdue: d.overdue,
+      })),
+    },
+
+    debtPayoffPlan: plan.order.length
+      ? {
+          affordablePerMonth: money(plan.monthlySurplus).display,
+          neededPerMonthToMeetDueDates: money(plan.requiredMonthly).display,
+          everythingClearsOnTime: plan.clearsEverythingOnTime,
+          clearAllBy: plan.clearAllDate
+            ? plan.clearAllDate.toLocaleDateString(undefined, { dateStyle: 'medium' })
+            : 'not achievable at the current surplus',
+          order: plan.order.map((o, i) => ({
+            position: i + 1,
+            person: o.person,
+            outstanding: money(o.outstanding).display,
+            monthsToClear: Number.isFinite(o.monthsToClear) ? o.monthsToClear : null,
+            clearsBy: o.clearDate
+              ? o.clearDate.toLocaleDateString(undefined, { dateStyle: 'medium' })
+              : 'not achievable at the current surplus',
+            lateByDays: o.lateBy,
+          })),
+        }
+      : null,
+
+    upcomingBills: sts.committedItems.map((i) => ({
+      name: i.rule.name,
+      kind: i.kind,
+      ...money(i.amount),
+      date: i.date.toLocaleDateString(undefined, { dateStyle: 'medium' }),
+    })),
+
+    forecast: {
+      horizonMonths: 6,
+      balanceIn6Months: money(forecast.endBalance),
+      recurringNetPerMonth: money(forecast.monthlyNet),
+      goesNegative: forecast.goesNegative,
+      firstNegativeDate: forecast.firstNegative
+        ? forecast.firstNegative.date.toLocaleDateString(undefined, { dateStyle: 'medium' })
+        : null,
+      lowestPoint: money(forecast.lowest.balance).display,
+    },
+
+    recentTransactions: transactions
+      .filter((t) => t.currency === currency)
+      .slice(0, 15)
+      .map((t) => {
+        const category = categories.find((c) => c.id === t.categoryId)
+        return {
+          type: t.type,
+          ...money(Number(t.amount) || 0),
+          category: category?.name || null,
+          date: txDate(t).toLocaleDateString(undefined, { dateStyle: 'medium' }),
+          isDebtMovement: Boolean(t.debtId),
+          // Notes are personal free text; withheld unless explicitly opted in.
+          ...(includeNotes && t.note ? { note: t.note } : {}),
+        }
+      }),
+  }
+}
+
+// ---------------------------------------------------------------- advice
+
+// The full tip feed: the existing reactive tips from advice.js plus the
+// forward-looking ones only the coach engine can produce. Composed here, rather
+// than inside advice.js, so the dependency runs one way — coach imports advice.
+export function moneyAdvice({
+  currency,
+  accounts,
+  categories,
+  transactions,
+  recurring = [],
+  debts = [],
+  settings = {},
+  ref = new Date(),
+}) {
+  const budget = Number(settings.budgets?.[currency]) || 0
+  const savingsTarget = Number(settings.savingsTargets?.[currency]) || 0
+  const categoryBudgets = settings.categoryBudgets?.[currency]
+  const cash = (value) => formatMoney(value, currency)
+
+  const urgent = []
+  const later = []
+
+  const debtInfo = debtSummary(currency, debts, transactions, ref)
+  const sts = safeToSpend({
+    currency, accounts, transactions, recurring, debts, budget, savingsTarget, ref,
+  })
+  const plan = debtPlan(currency, debts, transactions, Math.max(0, sts.available), ref)
+  const forecast = cashflowForecast({ currency, accounts, transactions, recurring, months: 6, ref })
+
+  // An overdue promise to a person outranks every budget concern.
+  for (const item of debtInfo.overdue.slice(0, 2)) {
+    urgent.push({
+      tone: 'warn',
+      icon: '⏰',
+      text:
+        item.direction === 'owe'
+          ? `You're past the date you agreed with ${item.person} — ${cash(item.outstanding)} still outstanding. Even a part payment keeps the trust intact.`
+          : `${item.person} is past the date they agreed to repay you ${cash(item.outstanding)}. Worth a friendly reminder.`,
+    })
+  }
+
+  if (forecast.goesNegative) {
+    urgent.push({
+      tone: 'warn',
+      icon: '📉',
+      text: `On your current bills, your balance runs out around ${forecast.firstNegative.date.toLocaleDateString(undefined, { dateStyle: 'medium' })}. Cut a recurring cost or bring income forward before then.`,
+    })
+  }
+
+  if (sts.tight) {
+    urgent.push({
+      tone: 'warn',
+      icon: '🧊',
+      text: `Everything you have is already committed to bills, debt and savings this month. Hold off on new spending until income lands.`,
+    })
+  } else if (sts.perDay > 0) {
+    later.push({
+      tone: 'info',
+      icon: '🗓️',
+      text: `You can spend about ${cash(sts.perDay)}/day for the ${sts.daysLeft} days left and still cover bills, debt and your savings goal.`,
+    })
+  }
+
+  // The concrete answer to "what do I do about this debt?"
+  if (plan.order.length) {
+    const first = plan.order[0]
+    if (plan.feasible && first.clearDate) {
+      later.push({
+        tone: 'info',
+        icon: '🎯',
+        text: `Put ${cash(plan.monthlySurplus)}/month toward ${first.person} first and that debt clears by ${first.clearDate.toLocaleDateString(undefined, { dateStyle: 'medium' })}${plan.order.length > 1 ? `, with everything paid off by ${plan.clearAllDate.toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}.`,
+      })
+    } else {
+      later.push({
+        tone: 'warn',
+        icon: '🧮',
+        text: `You owe ${cash(plan.totalOutstanding)} but have nothing spare this month. Freeing up ${cash(plan.requiredMonthly || plan.totalOutstanding / 6)}/month would clear it.`,
+      })
+    }
+    if (!plan.clearsEverythingOnTime && plan.requiredMonthly > plan.monthlySurplus) {
+      later.push({
+        tone: 'warn',
+        icon: '📌',
+        text: `To meet every agreed date you'd need ${cash(plan.requiredMonthly)}/month, but only ${cash(plan.monthlySurplus)} is spare. Consider agreeing a later date now rather than missing one.`,
+      })
+    }
+  } else if (debts.some((d) => d.currency === currency)) {
+    later.push({ tone: 'good', icon: '🎊', text: `You owe nobody in ${currency} right now. Worth protecting.` })
+  }
+
+  for (const item of spendingAnomalies(currency, transactions, categories, { ref }).slice(0, 2)) {
+    later.push({
+      tone: 'warn',
+      icon: '📊',
+      text: `${item.name} is ${item.pct}% above your usual ${cash(item.normal)} — ${cash(item.value)} so far. Going back to normal frees ${cash(item.excess)}.`,
+    })
+  }
+
+  if (debtInfo.totalOwed > 0) {
+    later.push({
+      tone: 'info',
+      icon: '🫱',
+      text: `${cash(debtInfo.totalOwed)} is owed to you. Collecting it would cover ${debtInfo.totalOwe > 0 ? `${Math.round((debtInfo.totalOwed / debtInfo.totalOwe) * 100)}% of what you owe others` : 'a good chunk of next month'}.`,
+    })
+  }
+
+  const reactive = generateAdvice({
+    currency, transactions, categories, budget, savingsTarget, categoryBudgets, ref,
+  })
+
+  return [...urgent, ...reactive, ...later]
+}
