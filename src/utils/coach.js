@@ -1103,3 +1103,107 @@ export function frequentTransactions(
     .sort((a, b) => b.count - a.count || b.lastUsed - a.lastUsed)
     .slice(0, limit)
 }
+
+// ---------------------------------------------------------------- currency
+
+// Living across two currencies, the app has to be able to relate them - what you
+// are worth in total, or whether NTD earnings cover an IDR debt.
+//
+// Deliberately no exchange-rate API: you already record a rate every time you
+// actually exchange money, and your own rate is the one you really got, fees
+// included. It also means this works offline and needs no key. A manual override
+// in Settings wins when set.
+export function fxRate(from, to, transactions = [], settings = {}) {
+  if (from === to) return { rate: 1, source: 'same', date: null, from, to }
+
+  const manual = Number(settings.fxRates?.[`${from}_${to}`])
+  if (manual > 0) return { rate: manual, source: 'manual', date: null, from, to }
+
+  const reverseManual = Number(settings.fxRates?.[`${to}_${from}`])
+  if (reverseManual > 0) {
+    return { rate: 1 / reverseManual, source: 'manual', date: null, from, to }
+  }
+
+  // Otherwise the most recent exchange you actually made, in either direction.
+  let best = null
+  for (const tx of transactions) {
+    if (tx.type !== 'exchange') continue
+    const fromAmount = Number(tx.fromAmount) || 0
+    const toAmount = Number(tx.toAmount) || 0
+    if (fromAmount <= 0 || toAmount <= 0) continue
+
+    let rate = null
+    if (tx.fromCurrency === from && tx.toCurrency === to) rate = toAmount / fromAmount
+    else if (tx.fromCurrency === to && tx.toCurrency === from) rate = fromAmount / toAmount
+    if (!rate) continue
+
+    const date = txDate(tx)
+    if (!best || date > best.date) best = { rate, date }
+  }
+
+  if (best) return { rate: best.rate, source: 'history', date: best.date, from, to }
+  return { rate: null, source: null, date: null, from, to }
+}
+
+// Converts, or returns null when there is no rate to convert with. Never guesses -
+// a made-up rate presented as a total is worse than no total.
+export function convert(amount, from, to, transactions = [], settings = {}) {
+  const { rate } = fxRate(from, to, transactions, settings)
+  if (rate === null) return null
+  return (Number(amount) || 0) * rate
+}
+
+// Everything you hold, in one currency. `parts` keeps the per-currency figures so
+// the UI can show the real balances alongside the converted total.
+export function netWorth(displayCurrency, accounts, transactions, settings = {}) {
+  const currencies = [...new Set(accounts.map((a) => a.currency))]
+  const parts = currencies.map((code) => {
+    const balance = totalBalance(code, accounts, transactions)
+    const info = fxRate(code, displayCurrency, transactions, settings)
+    return {
+      currency: code,
+      balance,
+      rate: info.rate,
+      rateSource: info.source,
+      rateDate: info.date,
+      converted: info.rate === null ? null : balance * info.rate,
+    }
+  })
+
+  const convertible = parts.filter((p) => p.converted !== null)
+  const missing = parts.filter((p) => p.converted === null)
+  const rateDates = convertible.map((p) => p.rateDate).filter(Boolean)
+
+  return {
+    displayCurrency,
+    parts,
+    total: convertible.reduce((sum, p) => sum + p.converted, 0),
+    // Say so rather than quietly under-reporting a total.
+    complete: missing.length === 0,
+    missing: missing.map((p) => p.currency),
+    // The oldest rate in play is the honest one to date the total by.
+    asOf: rateDates.length ? new Date(Math.min(...rateDates.map((d) => d.getTime()))) : null,
+    usesManualRate: convertible.some((p) => p.rateSource === 'manual'),
+  }
+}
+
+// Total owed and owed-to-you across every currency, in one display currency.
+export function debtAcrossCurrencies(displayCurrency, debts, transactions, settings = {}) {
+  const currencies = [...new Set(debts.map((d) => d.currency))]
+  let owe = 0
+  let owed = 0
+  let complete = true
+
+  for (const code of currencies) {
+    const summary = debtSummary(code, debts, transactions)
+    const { rate } = fxRate(code, displayCurrency, transactions, settings)
+    if (rate === null) {
+      if (summary.totalOwe > 0 || summary.totalOwed > 0) complete = false
+      continue
+    }
+    owe += summary.totalOwe * rate
+    owed += summary.totalOwed * rate
+  }
+
+  return { displayCurrency, owe, owed, net: owed - owe, complete }
+}

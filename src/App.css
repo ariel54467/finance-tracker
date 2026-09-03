@@ -1374,3 +1374,37 @@
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* ============ Cross-currency ============ */
+.worth-line {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.88);
+  line-height: 1.45;
+}
+
+/* ============ Connection state ============ */
+.net-bar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  padding: 9px 16px calc(9px + env(safe-area-inset-top));
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.net-bar.offline {
+  background: #fff7e6;
+  color: #8a5a00;
+  border-bottom: 1px solid #f2e0bb;
+}
+
+.net-bar.online {
+  background: var(--income-bg);
+  color: #1d7a55;
+  border-bottom: 1px solid #c6ecdb;
+}

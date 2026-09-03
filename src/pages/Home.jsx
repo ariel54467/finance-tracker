@@ -20,8 +20,10 @@ import { budgetStatus } from '../utils/advice'
 import {
   debtSummary,
   dueRecurring,
+  debtAcrossCurrencies,
   goalPlan,
   moneyAdvice,
+  netWorth,
   regularIncomeIds,
   safeToSpend,
   savingsBalance,
@@ -86,6 +88,16 @@ export default function Home() {
   const debtInfo = useMemo(
     () => debtSummary(currency, debts, transactions),
     [currency, debts, transactions],
+  )
+
+  // Everything held, across both currencies, in whichever one is on screen.
+  const worth = useMemo(
+    () => netWorth(currency, accounts, transactions, settings),
+    [currency, accounts, transactions, settings],
+  )
+  const allDebt = useMemo(
+    () => debtAcrossCurrencies(currency, debts, transactions, settings),
+    [currency, debts, transactions, settings],
   )
 
   const due = useMemo(() => dueRecurring(currency, recurring), [currency, recurring])
@@ -225,6 +237,21 @@ export default function Home() {
             <div className="card summary-balance">
               <div className="summary-label">Total balance · {currency}</div>
               <div className="summary-value">{formatMoney(balance, currency)}</div>
+              {worth.parts.length > 1 && worth.complete && (
+                <div className="worth-line">
+                  {formatMoney(worth.total, currency)} across everything ·{' '}
+                  {worth.parts
+                    .filter((p) => p.currency !== currency)
+                    .map((p) => `${formatMoney(p.balance, p.currency)}`)
+                    .join(' + ')}
+                </div>
+              )}
+              {worth.parts.length > 1 && !worth.complete && (
+                <div className="worth-line">
+                  {worth.missing.join(' and ')} not included — exchange money once, or set a
+                  rate in Settings, and this becomes a full total.
+                </div>
+              )}
             </div>
             <div className="card">
               <div className="summary-label">
@@ -428,6 +455,11 @@ export default function Home() {
                     </div>
                   </div>
                 </div>
+                {allDebt.complete && allDebt.owe > debtInfo.totalOwe && (
+                  <div className="muted" style={{ fontSize: '0.8rem', marginTop: 6 }}>
+                    {formatMoney(allDebt.owe, currency)} owed in total across both currencies.
+                  </div>
+                )}
                 {debtInfo.overdue.length > 0 && (
                   <div className="banner banner-warn" style={{ margin: '10px 0 0' }}>
                     ⏰ {debtInfo.overdue.length} past the agreed date

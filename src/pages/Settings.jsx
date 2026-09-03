@@ -12,7 +12,7 @@ import {
   PALETTE,
   WEEKDAYS,
 } from '../utils/constants'
-import { monthlyEquivalent, nextOccurrence } from '../utils/coach'
+import { fxRate, monthlyEquivalent, nextOccurrence } from '../utils/coach'
 
 function ColorPicker({ value, onChange }) {
   return (
@@ -310,6 +310,81 @@ function RecurringForm({ initial, accounts, categories, defaultCurrency, onSave,
   )
 }
 
+// The app derives an exchange rate from exchanges you have actually made, since
+// that is the rate you really got, fees included. This is the manual override for
+// when you haven't exchanged yet, or the last one isn't representative.
+function ExchangeRate({ settings, transactions, onSave }) {
+  const [from, to] = CURRENCY_CODES
+  const derived = fxRate(from, to, transactions, {})
+  const stored = settings.fxRates?.[`${from}_${to}`]
+  const [value, setValue] = useState(stored ?? '')
+  const [saved, setSaved] = useState(false)
+
+  const active = fxRate(from, to, transactions, settings)
+
+  function save(next) {
+    onSave({ fxRates: { ...(settings.fxRates || {}), [`${from}_${to}`]: next } })
+    setSaved(true)
+    setTimeout(() => setSaved(false), 1800)
+  }
+
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
+        Used to show one combined total across both currencies. Normally taken from the
+        last exchange you recorded — the rate you actually got. Set it here only if you
+        haven't exchanged yet, or that rate isn't representative.
+      </p>
+
+      <div className="field">
+        <label>
+          1 {from} = ? {to}
+        </label>
+        <input
+          className="input"
+          type="number"
+          min="0"
+          step="any"
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder={derived.rate ? String(Number(derived.rate.toFixed(8))) : 'e.g. 0.002'}
+        />
+      </div>
+
+      <p className="muted" style={{ fontSize: '0.8rem', marginBottom: 12 }}>
+        {active.rate === null ? (
+          <>No rate yet — the combined total stays hidden until there is one.</>
+        ) : active.source === 'manual' ? (
+          <>Using your manual rate. 1 {from} = {Number(active.rate.toFixed(8))} {to}.</>
+        ) : (
+          <>
+            Using the rate from your exchange on{' '}
+            {active.date.toLocaleDateString(undefined, { dateStyle: 'medium' })}: 1 {from} ={' '}
+            {Number(active.rate.toFixed(8))} {to}.
+          </>
+        )}
+      </p>
+
+      <div className="btn-row">
+        {stored > 0 && (
+          <button className="btn btn-ghost" style={{ flex: 1 }} onClick={() => { setValue(''); save(null) }}>
+            Use my exchanges
+          </button>
+        )}
+        <button
+          className="btn btn-primary"
+          style={{ flex: 1 }}
+          disabled={!(Number(value) > 0)}
+          onClick={() => save(Number(value))}
+        >
+          {saved ? 'Saved ✓' : 'Save rate'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // Which income counts as money you can save out of. An allowance and a salary do;
 // a birthday gift doesn't, and counting it would flatter the savings rate without
 // saying anything about whether you're living within your means.
@@ -579,6 +654,9 @@ export default function Settings() {
 
       <h2 className="section-title">What counts as savings</h2>
       <RegularIncomePicker settings={settings} categories={categories} onSave={updateSettings} />
+
+      <h2 className="section-title">Exchange rate</h2>
+      <ExchangeRate settings={settings} transactions={transactions} onSave={updateSettings} />
 
       <h2 className="section-title">Per-category budgets</h2>
       <CategoryBudgetsEditor settings={settings} categories={categories} onSave={updateSettings} />

@@ -2,6 +2,7 @@ import { Outlet, Route, Routes } from 'react-router-dom'
 import './App.css'
 import ProtectedRoute from './components/ProtectedRoute'
 import TabBar from './components/TabBar'
+import OfflineBar from './components/OfflineBar'
 import { DataProvider } from './context/DataContext'
 import Login from './pages/Login'
 import Home from './pages/Home'
@@ -17,6 +18,7 @@ function AppLayout() {
   return (
     <DataProvider>
       <div className="app-shell">
+        <OfflineBar />
         <TabBar />
         <main className="app-content">
           <Outlet />
