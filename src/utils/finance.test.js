@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   accountBalance,
+  balanceByType,
   balanceOverTime,
   expenseByCategory,
   isDebtMovement,
@@ -132,6 +133,76 @@ describe('totalBalance', () => {
     ]
     expect(totalBalance('IDR', ACCOUNTS, txs)).toBe(3000)
     expect(totalBalance('NTD', ACCOUNTS, txs)).toBe(77)
+  })
+})
+
+describe('balanceByType', () => {
+  // Two banks in one currency, so a group has to sum more than one account.
+  const TYPED = [
+    { id: 'idr-cash', currency: 'IDR', name: 'Wallet', type: 'cash' },
+    { id: 'idr-bank', currency: 'IDR', name: 'BCA', type: 'bank' },
+    { id: 'idr-bank2', currency: 'IDR', name: 'Mandiri', type: 'bank' },
+    { id: 'idr-gopay', currency: 'IDR', name: 'GoPay', type: 'ewallet' },
+    { id: 'ntd-cash', currency: 'NTD', name: 'Cash NTD', type: 'cash' },
+  ]
+
+  const txs = [
+    { type: 'income', accountId: 'idr-cash', amount: 1000, currency: 'IDR', date: d('2026-03-01') },
+    { type: 'expense', accountId: 'idr-cash', amount: 250, currency: 'IDR', date: d('2026-03-02') },
+    { type: 'income', accountId: 'idr-bank', amount: 5000, currency: 'IDR', date: d('2026-03-01') },
+    { type: 'income', accountId: 'idr-bank2', amount: 2000, currency: 'IDR', date: d('2026-03-01') },
+    { type: 'income', accountId: 'idr-gopay', amount: 300, currency: 'IDR', date: d('2026-03-01') },
+    { type: 'income', accountId: 'ntd-cash', amount: 77, currency: 'NTD', date: d('2026-03-01') },
+  ]
+
+  it('splits the currency balance into cash, bank and e-wallet', () => {
+    const groups = balanceByType('IDR', TYPED, txs)
+    expect(groups.map((g) => [g.key, g.balance])).toEqual([
+      ['cash', 750],
+      ['bank', 7000],
+      ['ewallet', 300],
+    ])
+  })
+
+  it('keeps ACCOUNT_TYPES order and drops types with no accounts', () => {
+    const cashOnly = [{ id: 'idr-cash', currency: 'IDR', name: 'Wallet', type: 'cash' }]
+    const groups = balanceByType('IDR', cashOnly, txs)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].key).toBe('cash')
+    expect(groups[0].label).toBe('Cash')
+  })
+
+  it('lists the accounts behind each group with their own balances', () => {
+    const bank = balanceByType('IDR', TYPED, txs).find((g) => g.key === 'bank')
+    expect(bank.accounts).toEqual([
+      { id: 'idr-bank', name: 'BCA', color: undefined, balance: 5000 },
+      { id: 'idr-bank2', name: 'Mandiri', color: undefined, balance: 2000 },
+    ])
+  })
+
+  it('ignores accounts in another currency', () => {
+    const groups = balanceByType('NTD', TYPED, txs)
+    expect(groups.map((g) => [g.key, g.balance])).toEqual([['cash', 77]])
+  })
+
+  it('files an unknown or missing type under Other so nothing is lost', () => {
+    const odd = [
+      { id: 'idr-crypto', currency: 'IDR', name: 'Crypto', type: 'vault' },
+      { id: 'idr-untyped', currency: 'IDR', name: 'Untyped' },
+    ]
+    const oddTxs = [
+      { type: 'income', accountId: 'idr-crypto', amount: 400, currency: 'IDR', date: d('2026-03-01') },
+      { type: 'income', accountId: 'idr-untyped', amount: 100, currency: 'IDR', date: d('2026-03-01') },
+    ]
+    const groups = balanceByType('IDR', odd, oddTxs)
+    expect(groups.map((g) => [g.key, g.balance])).toEqual([['other', 500]])
+    expect(groups[0].accounts.map((a) => a.name)).toEqual(['Crypto', 'Untyped'])
+  })
+
+  it('adds back up to totalBalance', () => {
+    const groups = balanceByType('IDR', TYPED, txs)
+    const sum = groups.reduce((acc, g) => acc + g.balance, 0)
+    expect(sum).toBe(totalBalance('IDR', TYPED, txs))
   })
 })
 

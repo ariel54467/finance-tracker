@@ -1,15 +1,18 @@
 import { NavLink } from 'react-router-dom'
 
-// Five slots is the most the mobile bar holds comfortably. Debts and History are
-// reached from their cards on Home rather than competing for a tab.
+import { ChartColumn, HandCoins, History, House, PiggyBank, Settings, Sparkles } from 'lucide-react'
+
 const LEFT = [
-  { to: '/', label: 'Home', icon: '⌂', end: true },
-  { to: '/insights', label: 'Insights', icon: '▣' },
+  { to: '/', label: 'Home', icon: House, end: true },
+  { to: '/insights', label: 'Insights', icon: ChartColumn },
+  { to: '/history', label: 'History', icon: History, extraClass: 'desktop-tab' },
+  { to: '/savings', label: 'Savings', icon: PiggyBank, extraClass: 'desktop-tab' },
+  { to: '/debts', label: 'Debts', icon: HandCoins, extraClass: 'desktop-tab' },
 ]
 
 const RIGHT = [
-  { to: '/coach', label: 'Coach', icon: '✦' },
-  { to: '/settings', label: 'Settings', icon: '⚙' },
+  { to: '/coach', label: 'Coach', icon: Sparkles },
+  { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
 function navClass(extraClass = '') {
@@ -19,9 +22,7 @@ function navClass(extraClass = '') {
 function Tab({ item }) {
   return (
     <NavLink to={item.to} end={item.end} className={navClass(item.extraClass)}>
-      <span className="tab-ico" aria-hidden="true">
-        {item.icon}
-      </span>
+      <item.icon size={20} strokeWidth={1.85} aria-hidden="true" />
       {item.label}
     </NavLink>
   )
@@ -32,9 +33,7 @@ export default function TabBar() {
     <nav className="tabbar" aria-label="Primary navigation">
       <div className="tabbar-inner">
         <div className="nav-brand">
-          <span className="nav-logo" aria-hidden="true">
-            $
-          </span>
+          <img src="/favicon.svg" width="36" alt="" />
           <span>
             <strong>FinanceTracker</strong>
             <small>Money dashboard</small>
@@ -45,7 +44,7 @@ export default function TabBar() {
           <Tab key={item.to} item={item} />
         ))}
 
-        <NavLink to="/add" className={({ isActive }) => `tab-add ${isActive ? 'active' : ''}`}>
+        <NavLink aria-label="Add transaction" to="/add" className={({ isActive }) => `tab-add ${isActive ? 'active' : ''}`}>
           <span className="tab-add-icon" aria-hidden="true">
             +
           </span>

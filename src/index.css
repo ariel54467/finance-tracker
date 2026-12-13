@@ -1,40 +1,37 @@
 :root {
-  /* Soft blue palette */
-  --blue-50: #eef4ff;
-  --blue-100: #dce8ff;
-  --blue-200: #c2d7ff;
-  --blue-300: #9cbcff;
-  --blue-400: #6f97f0;
-  --blue-500: #4f7ee0;
-  --blue-600: #3b6fd4;
-  --blue-700: #2f59ad;
+  --blue-50: #e5f3ed;
+  --blue-100: #cbe9dd;
+  --blue-200: #aedacd;
+  --blue-300: #89caba;
+  --blue-400: #399986;
+  --blue-500: #117963;
+  --blue-600: #106653;
+  --blue-700: #0c5144;
 
-  --bg: #f4f8ff;
-  --bg-grad-1: #eef4ff;
-  --bg-grad-2: #f7faff;
-  --surface: #ffffff;
-  --surface-2: #f6f9ff;
-
-  --text: #3a4a63;
-  --text-h: #1c2b45;
-  --text-muted: #8190a8;
-  --border: #e3ecf9;
-
-  --income: #2fa97a;
-  --income-bg: #e6f7f0;
-  --expense: #e06a6a;
-  --expense-bg: #fdecec;
-  --transfer: #6f97f0;
+  --bg: #f4f7f5;
+  --bg-grad-1: #e6f2ec;
+  --bg-grad-2: #f6f9f7;
+  --surface: #fff;
+  --surface-2: #f5f9f7;
+  --text: #354e49;
+  --text-h: #102f29;
+  --text-muted: #5c706b;
+  --border: #dce7e2;
+  --income: #167550;
+  --income-bg: #e4f6eb;
+  --expense: #b43842;
+  --expense-bg: #ffefee;
+  --transfer: #507bb8;
   --transfer-bg: #eaf1ff;
 
   --radius: 16px;
   --radius-sm: 12px;
   --radius-pill: 999px;
-  --shadow-sm: 0 2px 8px rgba(59, 111, 212, 0.06);
-  --shadow: 0 8px 24px rgba(59, 111, 212, 0.10);
-  --shadow-lg: 0 16px 40px rgba(47, 89, 173, 0.16);
+  --shadow-sm: 0 2px 8px rgba(20, 69, 58, 0.06);
+  --shadow: 0 8px 24px rgba(20, 69, 58, 0.10);
+  --shadow-lg: 0 16px 40px rgba(20, 69, 58, 0.16);
 
-  --sans: system-ui, 'Segoe UI', Roboto, -apple-system, sans-serif;
+  --sans: 'DM Sans Variable', system-ui, 'Segoe UI', Roboto, -apple-system, sans-serif;
 
   font: 16px/1.5 var(--sans);
   color: var(--text);

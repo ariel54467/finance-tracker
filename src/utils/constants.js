@@ -47,12 +47,16 @@ export const DEFAULT_CATEGORIES = [
   { name: 'Other', kind: 'expense', color: '#6f97f0', emoji: '💳' },
 ]
 
-export const DEFAULT_ACCOUNTS = [
-  { name: 'Cash (IDR)', currency: 'IDR', type: 'cash', color: '#2fa97a' },
-  { name: 'Bank (IDR)', currency: 'IDR', type: 'bank', color: '#3b6fd4' },
-  { name: 'Cash (NTD)', currency: 'NTD', type: 'cash', color: '#36b888' },
-  { name: 'Bank (NTD)', currency: 'NTD', type: 'bank', color: '#4f7ee0' },
-]
+// A new account set, in whichever currency the person actually uses — guessed
+// from their device on first run and changeable in Settings. Two accounts, not
+// four: someone who keeps everything in cash should not have to delete a bank
+// account they don't have, and adding one is a tap.
+export function defaultAccounts(currency) {
+  return [
+    { name: 'Cash', currency, type: 'cash', color: '#2fa97a' },
+    { name: 'Bank', currency, type: 'bank', color: '#3b6fd4' },
+  ]
+}
 
 // ---- Debts (informal: friends & family, no interest) ----
 

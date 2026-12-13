@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useData } from '../context/DataContext'
 import { TX_TYPES } from '../utils/constants'
-import { CURRENCY_CODES, currencySymbol, formatMoney } from '../utils/currency'
+import { currencySymbol, formatMoney } from '../utils/currency'
+import CurrencyPicker from '../components/CurrencyPicker'
 import { txDate } from '../utils/finance'
 import { frequentTransactions } from '../utils/coach'
 import { describeAiError, isAiAvailable, scanReceipt } from '../lib/ai'
@@ -31,15 +32,16 @@ export default function AddTransaction() {
     categories,
     funds,
     transactions,
-    allTransactions,
+    loading,
     settings,
     currency,
+    currencies,
     addTransaction,
     updateTransaction,
   } = useData()
 
   const editing = Boolean(id)
-  const existing = editing ? allTransactions.find((t) => t.id === id) : null
+  const existing = editing ? transactions.find((t) => t.id === id) : null
 
   const [type, setType] = useState('expense')
   const [amount, setAmount] = useState('')
@@ -56,6 +58,21 @@ export default function AddTransaction() {
   const [fundId, setFundId] = useState('')
   const [scanning, setScanning] = useState(false)
   const [scanNote, setScanNote] = useState('')
+
+  // Exchanging money is only a thing you can do when you keep two currencies.
+  // For everyone else the tab could never be completed, so it isn't offered.
+  const types = useMemo(
+    () => TYPE_ORDER.filter((t) => t !== 'exchange' || currencies.length > 1),
+    [currencies],
+  )
+
+  useEffect(() => {
+    if (!types.includes(type)) setType('expense')
+  }, [types, type])
+
+  useEffect(() => {
+    if (!editing && !loading) setScopeCurrency(currency)
+  }, [currency, editing, loading])
 
   const scopedAccounts = useMemo(
     () => accounts.filter((a) => a.currency === scopeCurrency),
@@ -98,7 +115,7 @@ export default function AddTransaction() {
     setError('')
     setScanNote('')
     try {
-      const draft = await scanReceipt(file, { categories, currency: scopeCurrency })
+      const draft = await scanReceipt(file, { categories, currency: scopeCurrency, currencies })
       setType('expense')
       if (draft.currency) setScopeCurrency(draft.currency)
       if (draft.amount) setAmount(String(draft.amount))
@@ -158,15 +175,18 @@ export default function AddTransaction() {
         scopedAccounts.some((a) => a.id === current) ? current : scopedAccounts[1]?.id || '',
       )
     } else if (type === 'exchange') {
+      // Default the two sides to the first two currencies this person uses,
+      // whichever those are, so the form opens on a usable pair.
+      const [firstCurrency, secondCurrency] = currencies
       setAccountId((current) =>
         accounts.some((a) => a.id === current)
           ? current
-          : accounts.find((a) => a.currency === 'IDR')?.id || '',
+          : accounts.find((a) => a.currency === firstCurrency)?.id || '',
       )
       setToAccountId((current) =>
         accounts.some((a) => a.id === current)
           ? current
-          : accounts.find((a) => a.currency === 'NTD')?.id || '',
+          : accounts.find((a) => a.currency === secondCurrency)?.id || '',
       )
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -229,8 +249,11 @@ export default function AddTransaction() {
       }
     }
 
-    // A repayment stays linked to its debt through an edit.
+    // A repayment stays linked to its debt through an edit — and an opening
+    // movement stays marked as one, or the debt it opened would start counting it
+    // as extra borrowing and read as twice its size.
     if (existing?.debtId) payload.debtId = existing.debtId
+    if (existing?.debtOpening) payload.debtOpening = true
 
     setBusy(true)
     try {
@@ -250,7 +273,7 @@ export default function AddTransaction() {
   if (editing && !prefilled) {
     return (
       <div className="center-screen">
-        {existing === undefined && allTransactions.length > 0 ? (
+        {existing === undefined && !loading ? (
           <div className="empty">
             That transaction no longer exists.
             <br />
@@ -319,11 +342,13 @@ export default function AddTransaction() {
         </div>
       )}
 
-      <div className="type-tabs">
-        {TYPE_ORDER.map((t) => (
+      <div className="type-tabs" role="group" aria-label="What kind of entry">
+        {types.map((t) => (
           <button
+            type="button"
             key={t}
             className={`type-tab ${type === t ? `active ${t}` : ''}`}
+            aria-pressed={type === t}
             onClick={() => setType(t)}
           >
             <span className="emoji">{TX_TYPES[t].emoji}</span>
@@ -335,21 +360,7 @@ export default function AddTransaction() {
       <form onSubmit={handleSubmit}>
         {/* Currency scope for income/expense/transfer */}
         {type !== 'exchange' && (
-          <div className="field">
-            <label>Currency</label>
-            <div className="segmented full">
-              {CURRENCY_CODES.map((c) => (
-                <button
-                  type="button"
-                  key={c}
-                  className={scopeCurrency === c ? 'active' : ''}
-                  onClick={() => setScopeCurrency(c)}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
-          </div>
+          <CurrencyPicker value={scopeCurrency} onChange={setScopeCurrency} />
         )}
 
         {/* Amount */}
@@ -403,6 +414,7 @@ export default function AddTransaction() {
                     type="button"
                     key={a.id}
                     className={`chip ${accountId === a.id ? 'active' : ''}`}
+                    aria-pressed={accountId === a.id}
                     onClick={() => setAccountId(a.id)}
                   >
                     <span className="dot" style={{ background: a.color }} /> {a.name}
@@ -419,6 +431,7 @@ export default function AddTransaction() {
                     type="button"
                     key={c.id}
                     className={`chip ${categoryId === c.id ? 'active' : ''}`}
+                    aria-pressed={categoryId === c.id}
                     onClick={() => setCategoryId(c.id)}
                   >
                     {c.emoji} {c.name}
@@ -435,6 +448,7 @@ export default function AddTransaction() {
                   <button
                     type="button"
                     className={`chip ${fundId === '' ? 'active' : ''}`}
+                    aria-pressed={fundId === ''}
                     onClick={() => setFundId('')}
                   >
                     My own money
@@ -444,6 +458,7 @@ export default function AddTransaction() {
                       type="button"
                       key={f.id}
                       className={`chip ${fundId === f.id ? 'active' : ''}`}
+                      aria-pressed={fundId === f.id}
                       onClick={() => setFundId(f.id)}
                     >
                       <span className="dot" style={{ background: f.color }} /> 🔒 {f.name}
@@ -472,6 +487,7 @@ export default function AddTransaction() {
                     type="button"
                     key={a.id}
                     className={`chip ${accountId === a.id ? 'active' : ''}`}
+                    aria-pressed={accountId === a.id}
                     onClick={() => setAccountId(a.id)}
                   >
                     <span className="dot" style={{ background: a.color }} /> {a.name}
@@ -487,6 +503,7 @@ export default function AddTransaction() {
                     type="button"
                     key={a.id}
                     className={`chip ${toAccountId === a.id ? 'active' : ''}`}
+                    aria-pressed={toAccountId === a.id}
                     onClick={() => setToAccountId(a.id)}
                   >
                     <span className="dot" style={{ background: a.color }} /> {a.name}
@@ -508,6 +525,7 @@ export default function AddTransaction() {
                     type="button"
                     key={a.id}
                     className={`chip ${accountId === a.id ? 'active' : ''}`}
+                    aria-pressed={accountId === a.id}
                     onClick={() => setAccountId(a.id)}
                   >
                     <span className="dot" style={{ background: a.color }} /> {a.name}
@@ -526,6 +544,7 @@ export default function AddTransaction() {
                       type="button"
                       key={a.id}
                       className={`chip ${toAccountId === a.id ? 'active' : ''}`}
+                      aria-pressed={toAccountId === a.id}
                       onClick={() => setToAccountId(a.id)}
                     >
                       <span className="dot" style={{ background: a.color }} /> {a.name}

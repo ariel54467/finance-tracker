@@ -3,6 +3,7 @@ import { formatMoney } from './currency'
 import { generateAdvice, monthRange } from './advice'
 import {
   expenseByCategory,
+  isDebtOpening,
   isPassThrough,
   regularIncome,
   summarize,
@@ -106,11 +107,21 @@ export function monthlyEquivalent(rule) {
   return (Number(rule.amount) || 0) * per
 }
 
+// A posted bill is already in the balance, including on the day it was paid.
+// Advance by calendar day so clock changes never repeat a payment.
+function unpostedOccurrences(rule, from, to) {
+  const last = asDate(rule.lastPostedAt)
+  if (!last) return occurrencesBetween(rule, from, to)
+  const nextDay = startOfDay(last)
+  nextDay.setDate(nextDay.getDate() + 1)
+  return occurrencesBetween(rule, nextDay > from ? nextDay : from, to)
+}
+
 // The next time a rule fires on or after `ref`.
 export function nextOccurrence(rule, ref = new Date()) {
   const horizon = new Date(ref)
   horizon.setFullYear(horizon.getFullYear() + 2)
-  return occurrencesBetween(rule, ref, horizon)[0] || null
+  return unpostedOccurrences(rule, ref, horizon)[0] || null
 }
 
 // Recurring items that have already come due but haven't been posted to the ledger.
@@ -121,9 +132,7 @@ export function dueRecurring(currency, recurring, ref = new Date()) {
   return recurring
     .filter((r) => r.currency === currency && r.active !== false)
     .map((r) => {
-      const since = asDate(r.lastPostedAt) || asDate(r.startDate) || new Date(0)
-      const from = new Date(since.getTime() + DAY_MS)
-      const pending = occurrencesBetween(r, from, today)
+      const pending = unpostedOccurrences(r, asDate(r.startDate) || asDate(r.lastPostedAt) || ref, today)
       return { rule: r, occurrences: pending, latest: pending[pending.length - 1] || null }
     })
     .filter((d) => d.occurrences.length > 0)
@@ -139,7 +148,7 @@ export function committedOutflows(currency, recurring, ref = new Date()) {
 
   for (const rule of recurring) {
     if (rule.currency !== currency || rule.active === false) continue
-    for (const date of occurrencesBetween(rule, from, end)) {
+    for (const date of unpostedOccurrences(rule, from, end)) {
       const amount = Number(rule.amount) || 0
       items.push({ rule, date, amount, kind: rule.kind })
       if (rule.kind === 'income') income += amount
@@ -179,6 +188,9 @@ export function debtSummary(currency, debts, transactions, ref = new Date()) {
       let borrowed = 0
       let repaid = 0
       for (const tx of movements) {
+        // The opening movement is the principal leaving or arriving. It belongs in
+        // the balance, not here, or the debt would read as twice its real size.
+        if (isDebtOpening(tx)) continue
         const delta = movementDelta(tx, debt.direction)
         if (delta >= 0) borrowed += delta
         else repaid += -delta
@@ -449,7 +461,7 @@ export function cashflowForecast({
   for (const rule of recurring) {
     if (rule.currency !== currency || rule.active === false) continue
     const amount = Number(rule.amount) || 0
-    for (const date of occurrencesBetween(rule, start, horizon)) {
+    for (const date of unpostedOccurrences(rule, start, horizon)) {
       events.push({ date, delta: rule.kind === 'income' ? amount : -amount, rule })
     }
   }
@@ -1173,8 +1185,8 @@ export function frequentTransactions(
 
 // ---------------------------------------------------------------- currency
 
-// Living across two currencies, the app has to be able to relate them - what you
-// are worth in total, or whether NTD earnings cover an IDR debt.
+// Anyone holding more than one currency needs them related to each other - what
+// they are worth in total, or whether earnings in one cover a debt in another.
 //
 // Deliberately no exchange-rate API: you already record a rate every time you
 // actually exchange money, and your own rate is the one you really got, fees

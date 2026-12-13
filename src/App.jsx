@@ -1,3 +1,5 @@
+import { lazy, Suspense } from 'react'
+import { useAuth } from './context/AuthContext'
 import { Outlet, Route, Routes } from 'react-router-dom'
 import './App.css'
 import ProtectedRoute from './components/ProtectedRoute'
@@ -5,23 +7,31 @@ import TabBar from './components/TabBar'
 import OfflineBar from './components/OfflineBar'
 import { DataProvider } from './context/DataContext'
 import Login from './pages/Login'
-import Home from './pages/Home'
-import AddTransaction from './pages/AddTransaction'
-import Insights from './pages/Insights'
-import Debts from './pages/Debts'
-import History from './pages/History'
-import Savings from './pages/Savings'
-import Coach from './pages/Coach'
-import Settings from './pages/Settings'
+const Home = lazy(() => import('./pages/Home'))
+const AddTransaction = lazy(() => import('./pages/AddTransaction'))
+const Insights = lazy(() => import('./pages/Insights'))
+const Debts = lazy(() => import('./pages/Debts'))
+const History = lazy(() => import('./pages/History'))
+const Savings = lazy(() => import('./pages/Savings'))
+const Coach = lazy(() => import('./pages/Coach'))
+const Settings = lazy(() => import('./pages/Settings'))
 
 function AppLayout() {
+  const { user } = useAuth()
   return (
-    <DataProvider>
+    <DataProvider key={user.uid}>
       <div className="app-shell">
+        {/* Without this, reaching the page means tabbing through every nav item
+            first, on every page. Visible only once it has focus. */}
+        <a className="skip-link" href="#main">
+          Skip to content
+        </a>
         <OfflineBar />
         <TabBar />
-        <main className="app-content">
-          <Outlet />
+        <main className="app-content" id="main">
+          <Suspense fallback={<div className="center-screen"><div className="spinner" /></div>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </DataProvider>

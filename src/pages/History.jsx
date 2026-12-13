@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useData } from '../context/DataContext'
 import TransactionList from '../components/TransactionList'
 import { formatMoney } from '../utils/currency'
 import { TX_TYPES } from '../utils/constants'
-import { txDate } from '../utils/finance'
+import CurrencyToggle from '../components/CurrencyToggle'
+import { summarize, txDate } from '../utils/finance'
 
 const TYPE_FILTERS = [
   { key: 'all', label: 'All' },
@@ -14,39 +15,47 @@ const TYPE_FILTERS = [
   { key: 'exchange', label: 'Exchange' },
 ]
 
+// Keep the DOM small without limiting search or financial totals.
+function HistoryRows({ items, ...props }) {
+  const [count, setCount] = useState(50)
+  return (
+    <>
+      <TransactionList items={items.slice(0, count)} {...props} />
+      {items.length > count && (
+        <button className="btn btn-block history-more" onClick={() => setCount(count + 50)}>
+          Show more ({items.length - count} remaining)
+        </button>
+      )}
+    </>
+  )
+}
+
 export default function History() {
   const navigate = useNavigate()
   const {
     accounts,
     categories,
-    allTransactions,
+    transactions,
     currency,
     loading,
-    hasMoreTransactions,
-    loadMoreTransactions,
     deleteTransaction,
   } = useData()
 
   const [search, setSearch] = useState('')
   const [type, setType] = useState('all')
-  const [accountId, setAccountId] = useState('all')
+  const [accountFilter, setAccountFilter] = useState(null)
+  const accountId = accountFilter?.currency === currency ? accountFilter.id : 'all'
   const [categoryId, setCategoryId] = useState('all')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [showFilters, setShowFilters] = useState(false)
-
-  // The live subscription holds a bounded window; History wants the whole ledger.
-  useEffect(() => {
-    if (hasMoreTransactions) loadMoreTransactions()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasMoreTransactions])
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase()
     const fromTime = from ? new Date(`${from}T00:00:00`).getTime() : null
     const toTime = to ? new Date(`${to}T23:59:59.999`).getTime() : null
 
-    return allTransactions.filter((tx) => {
+    return transactions.filter((tx) => {
       // An exchange has no single `currency`; match either leg.
       const matchesCurrency =
         tx.currency === currency || tx.fromCurrency === currency || tx.toCurrency === currency
@@ -68,25 +77,18 @@ export default function History() {
 
       if (needle) {
         const category = categories.find((c) => c.id === tx.categoryId)?.name || ''
-        const account = accounts.find((a) => a.id === tx.accountId)?.name || ''
+        const account = accounts
+          .filter((a) => [tx.accountId, tx.fromAccountId, tx.toAccountId].includes(a.id))
+          .map((a) => a.name).join(' ')
         const haystack = `${tx.note || ''} ${category} ${account} ${tx.type}`.toLowerCase()
         if (!haystack.includes(needle)) return false
       }
       return true
     })
-  }, [allTransactions, currency, type, accountId, categoryId, from, to, search, categories, accounts])
+  }, [transactions, currency, type, accountId, categoryId, from, to, search, categories, accounts])
 
   // Totals for exactly what's on screen, so the numbers match the filter.
-  const totals = useMemo(() => {
-    let income = 0
-    let expense = 0
-    for (const tx of filtered) {
-      if (tx.currency !== currency || tx.debtId) continue
-      if (tx.type === 'income') income += Number(tx.amount) || 0
-      else if (tx.type === 'expense') expense += Number(tx.amount) || 0
-    }
-    return { income, expense, net: income - expense }
-  }, [filtered, currency])
+  const totals = useMemo(() => summarize(currency, filtered), [filtered, currency])
 
   const activeFilters =
     (type !== 'all' ? 1 : 0) +
@@ -96,8 +98,9 @@ export default function History() {
     (to ? 1 : 0)
 
   function clearFilters() {
+    setSearch('')
     setType('all')
-    setAccountId('all')
+    setAccountFilter(null)
     setCategoryId('all')
     setFrom('')
     setTo('')
@@ -128,12 +131,14 @@ export default function History() {
             {activeFilters > 0 ? ' matching' : ''}
           </p>
         </div>
+        <CurrencyToggle />
       </div>
 
       <div className="field" style={{ marginBottom: 10 }}>
         <input
           className="input"
           type="search"
+          aria-label="Search transactions"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search notes, categories, accounts…"
@@ -144,14 +149,15 @@ export default function History() {
         <button
           className="btn btn-ghost"
           style={{ flex: 1 }}
+          aria-expanded={showFilters}
           onClick={() => setShowFilters((v) => !v)}
         >
           {showFilters ? 'Hide filters' : 'Filters'}
           {activeFilters > 0 && <span className="badge" style={{ marginLeft: 6 }}>{activeFilters}</span>}
         </button>
-        {activeFilters > 0 && (
+        {(activeFilters > 0 || search) && (
           <button className="btn btn-ghost" style={{ flex: 1 }} onClick={clearFilters}>
-            Clear
+            Reset filters
           </button>
         )}
       </div>
@@ -165,6 +171,7 @@ export default function History() {
                 <button
                   key={t.key}
                   className={`chip ${type === t.key ? 'active' : ''}`}
+                  aria-pressed={type === t.key}
                   onClick={() => setType(t.key)}
                 >
                   {t.key === 'all' ? '' : `${TX_TYPES[t.key].emoji} `}
@@ -179,7 +186,8 @@ export default function History() {
             <div className="chip-grid">
               <button
                 className={`chip ${accountId === 'all' ? 'active' : ''}`}
-                onClick={() => setAccountId('all')}
+                aria-pressed={accountId === 'all'}
+                onClick={() => setAccountFilter(null)}
               >
                 All
               </button>
@@ -189,7 +197,8 @@ export default function History() {
                   <button
                     key={a.id}
                     className={`chip ${accountId === a.id ? 'active' : ''}`}
-                    onClick={() => setAccountId(a.id)}
+                    aria-pressed={accountId === a.id}
+                    onClick={() => setAccountFilter({ currency, id: a.id })}
                   >
                     <span className="dot" style={{ background: a.color }} /> {a.name}
                   </button>
@@ -202,6 +211,7 @@ export default function History() {
             <div className="chip-grid">
               <button
                 className={`chip ${categoryId === 'all' ? 'active' : ''}`}
+                aria-pressed={categoryId === 'all'}
                 onClick={() => setCategoryId('all')}
               >
                 All
@@ -210,6 +220,7 @@ export default function History() {
                 <button
                   key={c.id}
                   className={`chip ${categoryId === c.id ? 'active' : ''}`}
+                  aria-pressed={categoryId === c.id}
                   onClick={() => setCategoryId(c.id)}
                 >
                   {c.emoji} {c.name}
@@ -231,7 +242,7 @@ export default function History() {
         </div>
       )}
 
-      <div className="summary-grid" style={{ marginBottom: 14 }}>
+      <div className="summary-grid history-summary" style={{ marginBottom: 14 }}>
         <div className="card">
           <div className="summary-label">Income</div>
           <div className="summary-value income">{formatMoney(totals.income, currency)}</div>
@@ -248,7 +259,11 @@ export default function History() {
         </div>
       </div>
 
-      <TransactionList
+      {filtered.some((tx) => tx.debtId || tx.fundId) && (
+        <p className="muted history-note">Totals exclude debt payments, borrowing, lending and earmarked funds.</p>
+      )}
+      <HistoryRows
+        key={JSON.stringify([currency, search, type, accountId, categoryId, from, to])}
         items={filtered}
         onDelete={handleDelete}
         onEdit={(tx) => navigate(`/edit/${tx.id}`)}

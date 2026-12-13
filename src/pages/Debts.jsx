@@ -2,260 +2,18 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useData } from '../context/DataContext'
 import CurrencyToggle from '../components/CurrencyToggle'
+import DebtForm from '../components/DebtForm'
 import ProgressRing from '../components/ProgressRing'
-import { formatMoney, currencySymbol, CURRENCY_CODES } from '../utils/currency'
-import { DEBT_DIRECTIONS, DEBT_DIRECTION_KEYS, PALETTE } from '../utils/constants'
+import { Field, FieldGroup } from '../components/Field'
+import { currencyStep, currencySymbol, formatMoney } from '../utils/currency'
+import { DEBT_DIRECTIONS } from '../utils/constants'
 import { debtPlan, debtSummary, safeToSpend } from '../utils/coach'
-
-function toDateInput(value) {
-  if (!value) return ''
-  const d = value?.toDate ? value.toDate() : new Date(value)
-  if (Number.isNaN(d.getTime())) return ''
-  const local = new Date(d)
-  local.setMinutes(local.getMinutes() - local.getTimezoneOffset())
-  return local.toISOString().slice(0, 10)
-}
+import { isDebtOpening } from '../utils/finance'
 
 function todayInput() {
   const d = new Date()
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
   return d.toISOString().slice(0, 10)
-}
-
-function DebtForm({ initial, defaultCurrency, onSave, onCancel }) {
-  const [person, setPerson] = useState(initial?.person || '')
-  const [direction, setDirection] = useState(initial?.direction || 'owe')
-  const [principal, setPrincipal] = useState(initial?.principal ?? '')
-  const [currency, setCurrency] = useState(initial?.currency || defaultCurrency)
-  const [dueDate, setDueDate] = useState(toDateInput(initial?.dueDate))
-  const [note, setNote] = useState(initial?.note || '')
-  const [color, setColor] = useState(initial?.color || PALETTE[0])
-  const [paceMode, setPaceMode] = useState(
-    initial?.planAmount > 0 ? 'amount' : initial?.planPercent > 0 ? 'percent' : 'none',
-  )
-  const [planPercent, setPlanPercent] = useState(initial?.planPercent ?? 20)
-  const [planAmount, setPlanAmount] = useState(initial?.planAmount ?? '')
-
-  const valid = person.trim() && Number(principal) > 0
-
-  // Show what the chosen pace actually means before it is saved.
-  const base = Number(principal) || 0
-  const perMonth =
-    paceMode === 'percent'
-      ? (base * (Number(planPercent) || 0)) / 100
-      : paceMode === 'amount'
-        ? Number(planAmount) || 0
-        : 0
-  const monthsAtPace = perMonth > 0 ? Math.ceil(base / perMonth) : null
-
-  return (
-    <div className="card" style={{ marginBottom: 12 }}>
-      <div className="field">
-        <label>Who</label>
-        <input
-          className="input"
-          value={person}
-          onChange={(e) => setPerson(e.target.value)}
-          placeholder="e.g. Andi"
-        />
-      </div>
-
-      <div className="field">
-        <label>Which way</label>
-        <div className="segmented full">
-          {DEBT_DIRECTION_KEYS.map((key) => (
-            <button
-              type="button"
-              key={key}
-              className={direction === key ? 'active' : ''}
-              onClick={() => setDirection(key)}
-            >
-              {DEBT_DIRECTIONS[key].label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="field">
-        <label>Currency</label>
-        <div className="segmented full">
-          {CURRENCY_CODES.map((c) => (
-            <button
-              type="button"
-              key={c}
-              className={currency === c ? 'active' : ''}
-              onClick={() => setCurrency(c)}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="field">
-        <label>Amount</label>
-        <input
-          className="input"
-          type="number"
-          min="0"
-          step="any"
-          inputMode="decimal"
-          value={principal}
-          onChange={(e) => setPrincipal(e.target.value)}
-          placeholder={`${currencySymbol(currency)} 0`}
-        />
-      </div>
-
-      <div className="field">
-        <label>Pay back by (optional)</label>
-        <input
-          className="input"
-          type="date"
-          value={dueDate}
-          onChange={(e) => setDueDate(e.target.value)}
-        />
-        <p className="muted" style={{ fontSize: '0.78rem', marginTop: 6 }}>
-          A date lets the coach tell you what to pay each month to keep your word.
-        </p>
-      </div>
-
-      {direction === 'owe' && (
-        <div className="field">
-          <label>How much will you pay back each month?</label>
-          <div className="segmented full">
-            <button
-              type="button"
-              className={paceMode === 'none' ? 'active' : ''}
-              onClick={() => setPaceMode('none')}
-            >
-              Whatever's spare
-            </button>
-            <button
-              type="button"
-              className={paceMode === 'percent' ? 'active' : ''}
-              onClick={() => setPaceMode('percent')}
-            >
-              A percentage
-            </button>
-            <button
-              type="button"
-              className={paceMode === 'amount' ? 'active' : ''}
-              onClick={() => setPaceMode('amount')}
-            >
-              Fixed amount
-            </button>
-          </div>
-
-          {paceMode === 'percent' && (
-            <div style={{ marginTop: 10 }}>
-              <div className="pace-row">
-                <input
-                  className="input"
-                  type="number"
-                  min="1"
-                  max="100"
-                  inputMode="decimal"
-                  value={planPercent}
-                  onChange={(e) => setPlanPercent(e.target.value)}
-                />
-                <span className="pace-unit">% a month</span>
-              </div>
-              <div className="chip-grid" style={{ marginTop: 8 }}>
-                {[10, 20, 25, 50].map((p) => (
-                  <button
-                    type="button"
-                    key={p}
-                    className={`chip ${Number(planPercent) === p ? 'active' : ''}`}
-                    onClick={() => setPlanPercent(p)}
-                  >
-                    {p}% · {Math.ceil(100 / p)} months
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {paceMode === 'amount' && (
-            <input
-              className="input"
-              style={{ marginTop: 10 }}
-              type="number"
-              min="0"
-              step="any"
-              inputMode="decimal"
-              value={planAmount}
-              onChange={(e) => setPlanAmount(e.target.value)}
-              placeholder={`${currencySymbol(currency)} 0 a month`}
-            />
-          )}
-
-          <p className="muted" style={{ fontSize: '0.78rem', marginTop: 8 }}>
-            {paceMode === 'none' ? (
-              <>The app will put whatever you have spare toward this, clearing it as fast as it can.</>
-            ) : perMonth > 0 && base > 0 ? (
-              <>
-                {formatMoney(perMonth, currency)} a month — paid off in {monthsAtPace}{' '}
-                {monthsAtPace === 1 ? 'month' : 'months'}. This is your own pace, not a charge;
-                you never pay back more than you borrowed.
-              </>
-            ) : (
-              <>Set an amount to see how long it takes.</>
-            )}
-          </p>
-        </div>
-      )}
-
-      <div className="field">
-        <label>Note (optional)</label>
-        <input
-          className="input"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="What it was for"
-        />
-      </div>
-
-      <div className="field">
-        <label>Colour</label>
-        <div className="color-swatches">
-          {PALETTE.map((c) => (
-            <span
-              key={c}
-              className={`swatch ${color === c ? 'active' : ''}`}
-              style={{ background: c }}
-              onClick={() => setColor(c)}
-            />
-          ))}
-        </div>
-      </div>
-
-      <div className="btn-row">
-        <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onCancel}>
-          Cancel
-        </button>
-        <button
-          className="btn btn-primary"
-          style={{ flex: 1 }}
-          disabled={!valid}
-          onClick={() =>
-            onSave({
-              person: person.trim(),
-              direction,
-              principal: Number(principal),
-              currency,
-              dueDate: dueDate || null,
-              note: note.trim(),
-              color,
-              planPercent: paceMode === 'percent' ? Number(planPercent) || null : null,
-              planAmount: paceMode === 'amount' ? Number(planAmount) || null : null,
-            })
-          }
-        >
-          Save
-        </button>
-      </div>
-    </div>
-  )
 }
 
 function RepaymentForm({ item, accounts, onSave, onCancel }) {
@@ -269,53 +27,61 @@ function RepaymentForm({ item, accounts, onSave, onCancel }) {
 
   return (
     <div className="card repay-card">
-      <div className="field">
-        <label>{paying ? `How much are you paying ${item.person}?` : `How much did ${item.person} pay you?`}</label>
-        <input
-          className="input amount-input"
-          type="number"
-          min="0"
-          step="any"
-          inputMode="decimal"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          placeholder={`${currencySymbol(item.currency)} 0`}
-          autoFocus
-        />
-        <p className="muted" style={{ fontSize: '0.78rem', marginTop: 6 }}>
-          Outstanding: {formatMoney(item.outstanding, item.currency)}
-        </p>
-      </div>
+      <Field
+        label={paying ? `How much are you paying ${item.person}?` : `How much did ${item.person} pay you?`}
+        hint={`Still outstanding: ${formatMoney(item.outstanding, item.currency)}`}
+      >
+        {(id) => (
+          <input
+            id={id}
+            className="input amount-input"
+            type="number"
+            min="0"
+            step={currencyStep(item.currency)}
+            inputMode="decimal"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder={`${currencySymbol(item.currency)} 0`}
+            autoFocus
+          />
+        )}
+      </Field>
 
-      <div className="field">
-        <label>{paying ? 'Paid from' : 'Received into'}</label>
-        <div className="chip-grid">
-          {scoped.map((a) => (
-            <button
-              type="button"
-              key={a.id}
-              className={`chip ${accountId === a.id ? 'active' : ''}`}
-              onClick={() => setAccountId(a.id)}
-            >
-              <span className="dot" style={{ background: a.color }} /> {a.name}
-            </button>
-          ))}
-          {!scoped.length && (
-            <span className="muted">No {item.currency} accounts — add one in Settings.</span>
-          )}
-        </div>
-      </div>
+      <FieldGroup label={paying ? 'Paid from' : 'Received into'} className="chip-grid">
+        {scoped.map((a) => (
+          <button
+            type="button"
+            key={a.id}
+            className={`chip ${accountId === a.id ? 'active' : ''}`}
+            aria-pressed={accountId === a.id}
+            onClick={() => setAccountId(a.id)}
+          >
+            <span className="dot" style={{ background: a.color }} /> {a.name}
+          </button>
+        ))}
+        {!scoped.length && (
+          <span className="muted">No {item.currency} accounts — add one in Settings.</span>
+        )}
+      </FieldGroup>
 
-      <div className="field">
-        <label>Date</label>
-        <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-      </div>
+      <Field label="Date">
+        {(id) => (
+          <input
+            id={id}
+            className="input"
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+        )}
+      </Field>
 
       <div className="btn-row">
-        <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onCancel}>
+        <button type="button" className="btn btn-ghost" style={{ flex: 1 }} onClick={onCancel}>
           Cancel
         </button>
         <button
+          type="button"
           className="btn btn-primary"
           style={{ flex: 1 }}
           disabled={!valid}
@@ -421,7 +187,7 @@ export default function Debts() {
     settings,
     currency,
     loading,
-    addDebt,
+    addDebtWithOpening,
     updateDebt,
     deleteDebt,
     addTransaction,
@@ -430,6 +196,14 @@ export default function Debts() {
   const [form, setForm] = useState(null) // null | {} | debt
   const [repaying, setRepaying] = useState(null) // debt summary item
   const [showSettled, setShowSettled] = useState(false)
+  const [error, setError] = useState('')
+
+  // Debts whose opening cash movement is already on the ledger. Used to tell the
+  // user, while editing, that the money has moved and won't move again.
+  const openedDebtIds = useMemo(
+    () => new Set(transactions.filter(isDebtOpening).map((tx) => tx.debtId)),
+    [transactions],
+  )
 
   const summary = useMemo(
     () => debtSummary(currency, debts, transactions),
@@ -456,9 +230,37 @@ export default function Debts() {
     [currency, debts, transactions, spare],
   )
 
-  function saveDebt(data) {
-    if (form?.id) updateDebt(form.id, data)
-    else addDebt(data)
+  // Recording a debt is two facts, not one: who owes what, and the cash that
+  // changed hands to create it. The second one used to be missing, so the app went
+  // on counting money that had already left the house.
+  //
+  // Nothing here is awaited. Firestore applies a write to the local cache at once
+  // and syncs it when it can, so the form closes immediately and the app keeps
+  // working on a dead connection — waiting on the server would hang exactly when
+  // someone is standing in front of the friend they just lent money to.
+  function saveDebt({ openingAccountId, ...debt }) {
+    setError('')
+
+    const lending = debt.direction === 'owed'
+    const written = form?.id
+      ? // Editing never moves money. An existing debt's cash has already moved, or
+        // deliberately never did, and quietly correcting it now would rewrite
+        // history the user didn't ask to change.
+        updateDebt(form.id, debt)
+      : addDebtWithOpening(
+          debt,
+          openingAccountId && {
+            // Tagged with the debt, so the balance moves while income, expenses,
+            // budgets and the savings rate all leave it alone.
+            type: lending ? 'expense' : 'income',
+            amount: debt.principal,
+            currency: debt.currency,
+            accountId: openingAccountId,
+            note: lending ? `Lent to ${debt.person}` : `Borrowed from ${debt.person}`,
+          },
+        )
+
+    written.catch((err) => setError(`Could not save that. ${err?.message || ''}`.trim()))
     setForm(null)
   }
 
@@ -481,7 +283,7 @@ export default function Debts() {
   function confirmDelete(item) {
     if (
       window.confirm(
-        `Delete the debt with ${item.person}? Payments you already recorded stay in your history.`,
+        `Delete the debt with ${item.person}? Any money you already recorded moving stays in your history, and your balance doesn't change.`,
       )
     ) {
       deleteDebt(item.debt.id)
@@ -622,10 +424,18 @@ export default function Debts() {
         )}
       </div>
 
+      {error && (
+        <div className="banner banner-warn" role="alert">
+          {error}
+        </div>
+      )}
+
       {form && (
         <DebtForm
           initial={form.id ? form : null}
           defaultCurrency={currency}
+          accounts={accounts}
+          hasOpening={openedDebtIds.has(form.id)}
           onSave={saveDebt}
           onCancel={() => setForm(null)}
         />

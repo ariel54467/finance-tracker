@@ -1,8 +1,15 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import TrackerData from '../components/TrackerData'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useData } from '../context/DataContext'
-import { formatMoney, CURRENCY_CODES, CURRENCIES, currencySymbol } from '../utils/currency'
+import {
+  CURRENCY_CODES,
+  currencyLabel,
+  currencyStep,
+  currencySymbol,
+  formatMoney,
+} from '../utils/currency'
 import { accountBalance } from '../utils/finance'
 import {
   ACCOUNT_TYPES,
@@ -13,25 +20,21 @@ import {
   WEEKDAYS,
 } from '../utils/constants'
 import { fxRate, monthlyEquivalent, nextOccurrence } from '../utils/coach'
+import ColorSwatches from '../components/ColorSwatches'
+import CurrencyPicker from '../components/CurrencyPicker'
+import { Field, FieldGroup } from '../components/Field'
 
-function ColorPicker({ value, onChange }) {
-  return (
-    <div className="color-swatches">
-      {PALETTE.map((c) => (
-        <span
-          key={c}
-          className={`swatch ${value === c ? 'active' : ''}`}
-          style={{ background: c }}
-          onClick={() => onChange(c)}
-        />
-      ))}
-    </div>
-  )
+// Group records by the currencies they are actually held in, in catalogue order.
+// Not by the currencies currently selected: an account in a currency the user has
+// since put aside would vanish from this list, leaving no way to delete it.
+function currenciesPresent(records) {
+  const held = [...new Set(records.map((r) => r.currency).filter(Boolean))]
+  return held.sort((a, b) => CURRENCY_CODES.indexOf(a) - CURRENCY_CODES.indexOf(b))
 }
 
-function AccountForm({ initial, onSave, onCancel }) {
+function AccountForm({ initial, defaultCurrency, onSave, onCancel }) {
   const [name, setName] = useState(initial?.name || '')
-  const [currency, setCurrency] = useState(initial?.currency || 'IDR')
+  const [currency, setCurrency] = useState(initial?.currency || defaultCurrency)
   const [type, setType] = useState(initial?.type || 'cash')
   const [color, setColor] = useState(initial?.color || PALETTE[0])
 
@@ -41,21 +44,12 @@ function AccountForm({ initial, onSave, onCancel }) {
         <label>Account name</label>
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Cathay Bank" />
       </div>
-      <div className="field">
-        <label>Currency</label>
-        <div className="segmented full">
-          {CURRENCY_CODES.map((c) => (
-            <button key={c} className={currency === c ? 'active' : ''} onClick={() => setCurrency(c)}>
-              {c}
-            </button>
-          ))}
-        </div>
-      </div>
+      <CurrencyPicker value={currency} onChange={setCurrency} />
       <div className="field">
         <label>Type</label>
         <div className="chip-grid">
           {ACCOUNT_TYPES.map((t) => (
-            <button key={t.key} className={`chip ${type === t.key ? 'active' : ''}`} onClick={() => setType(t.key)}>
+            <button type="button" key={t.key} className={`chip ${type === t.key ? 'active' : ''}`} onClick={() => setType(t.key)} aria-pressed={type === t.key}>
               {t.emoji} {t.label}
             </button>
           ))}
@@ -63,7 +57,7 @@ function AccountForm({ initial, onSave, onCancel }) {
       </div>
       <div className="field">
         <label>Color</label>
-        <ColorPicker value={color} onChange={setColor} />
+        <ColorSwatches value={color} onChange={setColor} />
       </div>
       <div className="btn-row">
         <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onCancel}>
@@ -97,10 +91,10 @@ function CategoryForm({ initial, onSave, onCancel }) {
       <div className="field">
         <label>Kind</label>
         <div className="segmented full">
-          <button className={kind === 'income' ? 'active' : ''} onClick={() => setKind('income')}>
+          <button type="button" className={kind === 'income' ? 'active' : ''} onClick={() => setKind('income')} aria-pressed={kind === 'income'}>
             Income
           </button>
-          <button className={kind === 'expense' ? 'active' : ''} onClick={() => setKind('expense')}>
+          <button type="button" className={kind === 'expense' ? 'active' : ''} onClick={() => setKind('expense')} aria-pressed={kind === 'expense'}>
             Expense
           </button>
         </div>
@@ -112,6 +106,7 @@ function CategoryForm({ initial, onSave, onCancel }) {
             <button
               key={e}
               className={`chip ${emoji === e ? 'active' : ''}`}
+              aria-pressed={emoji === e}
               style={{ fontSize: '1.1rem', padding: '6px 10px' }}
               onClick={() => setEmoji(e)}
             >
@@ -122,7 +117,7 @@ function CategoryForm({ initial, onSave, onCancel }) {
       </div>
       <div className="field">
         <label>Color</label>
-        <ColorPicker value={color} onChange={setColor} />
+        <ColorSwatches value={color} onChange={setColor} />
       </div>
       <div className="btn-row">
         <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onCancel}>
@@ -171,25 +166,17 @@ function RecurringForm({ initial, accounts, categories, defaultCurrency, onSave,
       <div className="field">
         <label>Kind</label>
         <div className="segmented full">
-          <button className={kind === 'expense' ? 'active' : ''} onClick={() => setKind('expense')}>
+          <button type="button" className={kind === 'expense' ? 'active' : ''} onClick={() => setKind('expense')} aria-pressed={kind === 'expense'}>
             Bill
           </button>
-          <button className={kind === 'income' ? 'active' : ''} onClick={() => setKind('income')}>
+          <button type="button" className={kind === 'income' ? 'active' : ''} onClick={() => setKind('income')} aria-pressed={kind === 'income'}>
             Income
           </button>
         </div>
       </div>
 
-      <div className="field">
-        <label>Currency</label>
-        <div className="segmented full">
-          {CURRENCY_CODES.map((c) => (
-            <button key={c} className={currency === c ? 'active' : ''} onClick={() => setCurrency(c)}>
-              {c}
-            </button>
-          ))}
-        </div>
-      </div>
+      <CurrencyPicker value={currency} onChange={setCurrency} />
+
 
       <div className="field">
         <label>Amount</label>
@@ -209,7 +196,7 @@ function RecurringForm({ initial, accounts, categories, defaultCurrency, onSave,
         <label>How often</label>
         <div className="segmented full">
           {FREQUENCY_KEYS.map((f) => (
-            <button key={f} className={frequency === f ? 'active' : ''} onClick={() => setFrequency(f)}>
+            <button type="button" key={f} className={frequency === f ? 'active' : ''} onClick={() => setFrequency(f)} aria-pressed={frequency === f}>
               {FREQUENCIES[f].label}
             </button>
           ))}
@@ -224,6 +211,7 @@ function RecurringForm({ initial, accounts, categories, defaultCurrency, onSave,
               <button
                 key={day}
                 className={`chip ${weekday === i ? 'active' : ''}`}
+                aria-pressed={weekday === i}
                 onClick={() => setWeekday(i)}
               >
                 {day.slice(0, 3)}
@@ -255,6 +243,7 @@ function RecurringForm({ initial, accounts, categories, defaultCurrency, onSave,
             <button
               key={a.id}
               className={`chip ${accountId === a.id ? 'active' : ''}`}
+              aria-pressed={accountId === a.id}
               onClick={() => setAccountId(a.id)}
             >
               <span className="dot" style={{ background: a.color }} /> {a.name}
@@ -271,6 +260,7 @@ function RecurringForm({ initial, accounts, categories, defaultCurrency, onSave,
             <button
               key={c.id}
               className={`chip ${categoryId === c.id ? 'active' : ''}`}
+              aria-pressed={categoryId === c.id}
               onClick={() => setCategoryId(c.id)}
             >
               {c.emoji} {c.name}
@@ -310,11 +300,117 @@ function RecurringForm({ initial, accounts, categories, defaultCurrency, onSave,
   )
 }
 
+// Which currencies this person keeps money in. This is what every toggle and form
+// in the app offers, which is why it is a short list the user curates rather than
+// the whole catalogue: nobody should scroll past sixty currencies to log a coffee.
+function CurrenciesEditor({ accounts, currencies, onSave }) {
+  const [query, setQuery] = useState('')
+
+  const q = query.trim().toLowerCase()
+  const matches = CURRENCY_CODES.filter(
+    (code) =>
+      !currencies.includes(code) &&
+      (!q || code.toLowerCase().includes(q) || currencyLabel(code).toLowerCase().includes(q)),
+  ).slice(0, q ? 12 : 6)
+
+  function add(code) {
+    onSave({ currencies: [...currencies, code] })
+    setQuery('')
+  }
+
+  function remove(code) {
+    // Never leave the app with no currency to show.
+    if (currencies.length === 1) return
+    const held = accounts.filter((a) => a.currency === code).length
+    if (
+      held > 0 &&
+      !window.confirm(
+        `You still have ${held} ${held === 1 ? 'account' : 'accounts'} in ${code}. ` +
+          'They stay exactly as they are, but will be hidden until you add this currency back. Remove it?',
+      )
+    ) {
+      return
+    }
+    onSave({ currencies: currencies.filter((c) => c !== code) })
+  }
+
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
+        Add a currency for every one you actually hold money in. Everything else in the app
+        asks about these and no others — most people need just one.
+      </p>
+
+      <FieldGroup label="Yours" className="chip-grid">
+        {currencies.map((code) => (
+          <button
+            type="button"
+            key={code}
+            className="chip active"
+            aria-pressed="true"
+            onClick={() => remove(code)}
+            title={currencies.length === 1 ? 'You need at least one currency' : `Remove ${code}`}
+          >
+            {currencySymbol(code)} {code} · {currencyLabel(code)}
+            {currencies.length > 1 && <span aria-hidden="true"> ✕</span>}
+          </button>
+        ))}
+      </FieldGroup>
+
+      <Field label="Add a currency" hint="Search by name or code, e.g. peso or PHP.">
+        {(id) => (
+          <input
+            id={id}
+            className="input"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="e.g. euro, PHP, naira"
+          />
+        )}
+      </Field>
+
+      <div className="chip-grid">
+        {matches.map((code) => (
+          <button type="button" key={code} className="chip" onClick={() => add(code)}>
+            + {code} · {currencyLabel(code)}
+          </button>
+        ))}
+        {q && !matches.length && <span className="muted">No currency matches “{query}”.</span>}
+      </div>
+    </div>
+  )
+}
+
 // The app derives an exchange rate from exchanges you have actually made, since
-// that is the rate you really got, fees included. This is the manual override for
-// when you haven't exchanged yet, or the last one isn't representative.
-function ExchangeRate({ settings, transactions, onSave }) {
-  const [from, to] = CURRENCY_CODES
+// that is the rate you really got, fees included. These are the manual overrides
+// for when you haven't exchanged yet, or the last one isn't representative.
+//
+// Rates are quoted against the first currency in your list, so three currencies
+// mean two rates rather than six — the rest the app works out for itself.
+function ExchangeRates({ currencies, settings, transactions, onSave }) {
+  const [base, ...others] = currencies
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
+        Used to show one combined total across your currencies. Normally taken from the
+        last exchange you recorded — the rate you actually got. Set one here only if you
+        haven't exchanged yet, or that rate isn't representative.
+      </p>
+      {others.map((code) => (
+        <RateRow
+          key={code}
+          from={base}
+          to={code}
+          settings={settings}
+          transactions={transactions}
+          onSave={onSave}
+        />
+      ))}
+    </div>
+  )
+}
+
+function RateRow({ from, to, settings, transactions, onSave }) {
   const derived = fxRate(from, to, transactions, {})
   const stored = settings.fxRates?.[`${from}_${to}`]
   const [value, setValue] = useState(stored ?? '')
@@ -329,28 +425,22 @@ function ExchangeRate({ settings, transactions, onSave }) {
   }
 
   return (
-    <div className="card" style={{ marginBottom: 12 }}>
-      <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
-        Used to show one combined total across both currencies. Normally taken from the
-        last exchange you recorded — the rate you actually got. Set it here only if you
-        haven't exchanged yet, or that rate isn't representative.
-      </p>
-
-      <div className="field">
-        <label>
-          1 {from} = ? {to}
-        </label>
-        <input
-          className="input"
-          type="number"
-          min="0"
-          step="any"
-          inputMode="decimal"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder={derived.rate ? String(Number(derived.rate.toFixed(8))) : 'e.g. 0.002'}
-        />
-      </div>
+    <div className="rate-row">
+      <Field label={`1 ${from} = ? ${to}`}>
+        {(id) => (
+          <input
+            id={id}
+            className="input"
+            type="number"
+            min="0"
+            step="any"
+            inputMode="decimal"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder={derived.rate ? String(Number(derived.rate.toFixed(8))) : 'e.g. 0.002'}
+          />
+        )}
+      </Field>
 
       <p className="muted" style={{ fontSize: '0.8rem', marginBottom: 12 }}>
         {active.rate === null ? (
@@ -425,6 +515,7 @@ function RegularIncomePicker({ settings, categories, onSave }) {
           <button
             key={c.id}
             className={`chip ${selected.has(c.id) ? 'active' : ''}`}
+            aria-pressed={selected.has(c.id)}
             onClick={() => toggle(c.id)}
           >
             {c.emoji} {c.name}
@@ -451,16 +542,21 @@ function RegularIncomePicker({ settings, categories, onSave }) {
   )
 }
 
-function BudgetGoals({ settings, onSave }) {
+function BudgetGoals({ settings, currencies, onSave }) {
   const [budgets, setBudgets] = useState(() => ({ ...(settings.budgets || {}) }))
   const [targets, setTargets] = useState(() => ({ ...(settings.savingsTargets || {}) }))
   const [saved, setSaved] = useState(false)
 
   function save() {
-    onSave({
-      budgets: Object.fromEntries(CURRENCY_CODES.map((c) => [c, Number(budgets[c]) || 0])),
-      savingsTargets: Object.fromEntries(CURRENCY_CODES.map((c) => [c, Number(targets[c]) || 0])),
-    })
+    // Only the currencies on screen are rewritten. A limit set in a currency the
+    // user has since put aside is left alone rather than silently zeroed.
+    const nextBudgets = { ...(settings.budgets || {}) }
+    const nextTargets = { ...(settings.savingsTargets || {}) }
+    for (const c of currencies) {
+      nextBudgets[c] = Number(budgets[c]) || 0
+      nextTargets[c] = Number(targets[c]) || 0
+    }
+    onSave({ budgets: nextBudgets, savingsTargets: nextTargets })
     setSaved(true)
     setTimeout(() => setSaved(false), 1800)
   }
@@ -468,14 +564,16 @@ function BudgetGoals({ settings, onSave }) {
   return (
     <div className="card" style={{ marginBottom: 12 }}>
       <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
-        Set a monthly spending limit and a savings goal for each currency. Home will warn you when
-        you get close to or exceed the limit.
+        A monthly spending limit and a savings goal. Leave either blank if you'd rather not
+        set one. Home warns you as you approach the limit.
       </p>
-      {CURRENCY_CODES.map((c) => (
+      {currencies.map((c) => (
         <div key={c} style={{ marginBottom: 12 }}>
-          <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: 6 }}>
-            {CURRENCIES[c].label} ({c})
-          </div>
+          {currencies.length > 1 && (
+            <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 700, marginBottom: 6 }}>
+              {currencyLabel(c)} ({c})
+            </div>
+          )}
           <div className="goal-grid">
             <div className="field" style={{ margin: 0 }}>
               <label>Monthly budget</label>
@@ -483,6 +581,7 @@ function BudgetGoals({ settings, onSave }) {
                 className="input"
                 type="number"
                 min="0"
+                step={currencyStep(c)}
                 inputMode="decimal"
                 placeholder={`${currencySymbol(c)} 0`}
                 value={budgets[c] ?? ''}
@@ -495,6 +594,7 @@ function BudgetGoals({ settings, onSave }) {
                 className="input"
                 type="number"
                 min="0"
+                step={currencyStep(c)}
                 inputMode="decimal"
                 placeholder={`${currencySymbol(c)} 0`}
                 value={targets[c] ?? ''}
@@ -511,8 +611,9 @@ function BudgetGoals({ settings, onSave }) {
   )
 }
 
-function CategoryBudgetsEditor({ settings, categories, onSave }) {
-  const [cur, setCur] = useState('IDR')
+function CategoryBudgetsEditor({ settings, categories, currencies, onSave }) {
+  const [selectedCurrency, setCur] = useState(currencies[0])
+  const cur = currencies.includes(selectedCurrency) ? selectedCurrency : currencies[0]
   const [map, setMap] = useState(() => structuredClone(settings.categoryBudgets || {}))
   const [saved, setSaved] = useState(false)
   const expenseCats = categories.filter((c) => c.kind === 'expense')
@@ -541,13 +642,15 @@ function CategoryBudgetsEditor({ settings, categories, onSave }) {
         Optional spending caps for individual expense categories (e.g. limit Food). Progress shows
         on the Insights tab and you’ll get a tip if you go over.
       </p>
-      <div className="segmented full" style={{ marginBottom: 12 }}>
-        {CURRENCY_CODES.map((c) => (
-          <button key={c} className={cur === c ? 'active' : ''} onClick={() => setCur(c)}>
-            {c}
-          </button>
-        ))}
-      </div>
+      {currencies.length > 1 && (
+        <div className="segmented full" style={{ marginBottom: 12 }} role="group" aria-label="Currency">
+          {currencies.map((c) => (
+            <button type="button" key={c} className={cur === c ? 'active' : ''} onClick={() => setCur(c)} aria-pressed={cur === c}>
+              {c}
+            </button>
+          ))}
+        </div>
+      )}
       {expenseCats.length === 0 && <div className="empty">No expense categories yet.</div>}
       {expenseCats.map((c) => (
         <div className="field" key={c.id} style={{ marginBottom: 10 }}>
@@ -558,6 +661,7 @@ function CategoryBudgetsEditor({ settings, categories, onSave }) {
             className="input"
             type="number"
             min="0"
+            step={currencyStep(cur)}
             inputMode="decimal"
             placeholder={`${currencySymbol(cur)} 0 (no limit)`}
             value={map[cur]?.[c.id] ?? ''}
@@ -577,13 +681,19 @@ function CategoryBudgetsEditor({ settings, categories, onSave }) {
 export default function Settings() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const sections = { general: 'General', budgets: 'Budgets', recurring: 'Recurring', accounts: 'Accounts', categories: 'Categories', data: 'Data & reset' }
+  const section = Object.hasOwn(sections, params.get('section')) ? params.get('section') : 'general'
+  const [revision, setRevision] = useState(0)
   const {
+    loading,
     accounts,
     categories,
     transactions,
     recurring,
     settings,
     currency,
+    currencies,
     updateSettings,
     addRecurring,
     updateRecurring,
@@ -637,6 +747,8 @@ export default function Settings() {
   const incomeCats = categories.filter((c) => c.kind === 'income')
   const expenseCats = categories.filter((c) => c.kind === 'expense')
 
+  if (loading) return <div className="center-screen"><div className="spinner" /></div>
+
   return (
     <div className="page settings-page">
       <div className="page-header">
@@ -646,186 +758,241 @@ export default function Settings() {
         </div>
       </div>
 
-      {/* Budget & savings goals */}
-      <h2 className="section-title" style={{ marginTop: 4 }}>
-        Budget &amp; savings goals
-      </h2>
-      <BudgetGoals settings={settings} onSave={updateSettings} />
-
-      <h2 className="section-title">What counts as savings</h2>
-      <RegularIncomePicker settings={settings} categories={categories} onSave={updateSettings} />
-
-      <h2 className="section-title">Exchange rate</h2>
-      <ExchangeRate settings={settings} transactions={transactions} onSave={updateSettings} />
-
-      <h2 className="section-title">Per-category budgets</h2>
-      <CategoryBudgetsEditor settings={settings} categories={categories} onSave={updateSettings} />
-
-      {/* Recurring bills & income */}
-      <div className="page-header" style={{ marginTop: 18, marginBottom: 8 }}>
-        <h2 className="section-title" style={{ margin: 0 }}>
-          Recurring bills &amp; income
-        </h2>
-        {!recurringForm && (
-          <button className="btn btn-ghost" onClick={() => setRecurringForm({})}>
-            + Add
+      <nav className="settings-nav" aria-label="Settings sections">
+        {Object.entries(sections).map(([key, label]) => (
+          <button key={key} aria-current={section === key ? 'page' : undefined}
+            onClick={() => setParams({ section: key }, { replace: true })}>
+            {label}
           </button>
+        ))}
+      </nav>
+
+      <div key={`general-${revision}`} hidden={section !== 'general'}>
+        <h2 className="section-title" style={{ marginTop: 4 }}>
+          Your currencies
+        </h2>
+        <CurrenciesEditor accounts={accounts} currencies={currencies} onSave={updateSettings} />
+
+        {/* Nothing to relate when you only keep one currency. */}
+        {currencies.length > 1 && (
+          <>
+            <h2 className="section-title">Exchange rates</h2>
+            <ExchangeRates
+              currencies={currencies}
+              settings={settings}
+              transactions={transactions}
+              onSave={updateSettings}
+            />
+          </>
         )}
       </div>
-      <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 10 }}>
-        Rent, subscriptions, salary. These drive your safe-to-spend figure and the
-        six-month forecast. Nothing is written to your ledger automatically — when one
-        comes due, Home asks you to confirm it.
-      </p>
-      {recurringForm && (
-        <RecurringForm
-          initial={recurringForm.id ? recurringForm : null}
-          accounts={accounts}
+
+      <div key={`budgets-${revision}`} hidden={section !== 'budgets'}>
+        {/* Budget & savings goals */}
+        <h2 className="section-title">Budget &amp; savings goals</h2>
+        <BudgetGoals settings={settings} currencies={currencies} onSave={updateSettings} />
+
+        <h2 className="section-title">What counts as savings</h2>
+        <RegularIncomePicker settings={settings} categories={categories} onSave={updateSettings} />
+
+        <h2 className="section-title">Per-category budgets</h2>
+        <CategoryBudgetsEditor
+          settings={settings}
           categories={categories}
-          defaultCurrency={currency}
-          onSave={saveRecurring}
-          onCancel={() => setRecurringForm(null)}
+          currencies={currencies}
+          onSave={updateSettings}
         />
-      )}
-      {recurring.length === 0 && !recurringForm && (
-        <div className="empty">Nothing scheduled yet.</div>
-      )}
-      {CURRENCY_CODES.map((code) => {
-        const list = recurring.filter((r) => r.currency === code)
-        if (!list.length) return null
-        return (
-          <div key={code} style={{ marginBottom: 10 }}>
-            <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 700, margin: '6px 2px' }}>
-              {CURRENCIES[code].label} ({code})
-            </div>
-            {list.map((rule) => {
-              const next = nextOccurrence(rule)
-              return (
-                <div className="list-row" key={rule.id}>
-                  <span className="tx-icon" style={{ width: 36, height: 36 }}>
-                    {rule.kind === 'income' ? '⬇️' : '🧾'}
-                  </span>
-                  <div className="row-main">
-                    <div className="row-title">
-                      {rule.name}
-                      {rule.active === false && <span className="badge">Paused</span>}
+      </div>
+
+      <div key={`recurring-${revision}`} hidden={section !== 'recurring'}>
+        {/* Recurring bills & income */}
+        <div className="page-header" style={{ marginTop: 18, marginBottom: 8 }}>
+          <h2 className="section-title" style={{ margin: 0 }}>
+            Recurring bills &amp; income
+          </h2>
+          {!recurringForm && (
+            <button className="btn btn-ghost" onClick={() => setRecurringForm({})}>
+              + Add
+            </button>
+          )}
+        </div>
+        <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 10 }}>
+          Rent, subscriptions, salary. These drive your safe-to-spend figure and the
+          six-month forecast. Nothing is written to your ledger automatically — when one
+          comes due, Home asks you to confirm it.
+        </p>
+        {recurringForm && (
+          <RecurringForm
+            initial={recurringForm.id ? recurringForm : null}
+            accounts={accounts}
+            categories={categories}
+            defaultCurrency={currency}
+            onSave={saveRecurring}
+            onCancel={() => setRecurringForm(null)}
+          />
+        )}
+        {recurring.length === 0 && !recurringForm && (
+          <div className="empty">Nothing scheduled yet.</div>
+        )}
+        {currenciesPresent(recurring).map((code) => {
+          const list = recurring.filter((r) => r.currency === code)
+          if (!list.length) return null
+          return (
+            <div key={code} style={{ marginBottom: 10 }}>
+              {currenciesPresent(recurring).length > 1 && (
+                <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 700, margin: '6px 2px' }}>
+                  {currencyLabel(code)} ({code})
+                </div>
+              )}
+              {list.map((rule) => {
+                const next = nextOccurrence(rule)
+                return (
+                  <div className="list-row" key={rule.id}>
+                    <span className="tx-icon" style={{ width: 36, height: 36 }}>
+                      {rule.kind === 'income' ? '⬇️' : '🧾'}
+                    </span>
+                    <div className="row-main">
+                      <div className="row-title">
+                        {rule.name}
+                        {rule.active === false && <span className="badge">Paused</span>}
+                      </div>
+                      <div className="row-sub">
+                        {formatMoney(rule.amount, rule.currency)} · {FREQUENCIES[rule.frequency]?.label}
+                        {rule.frequency !== 'monthly' && (
+                          <> · {formatMoney(monthlyEquivalent(rule), rule.currency)}/mo</>
+                        )}
+                        {next && ` · next ${next.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`}
+                      </div>
                     </div>
+                    <button
+                      className="icon-btn"
+                      onClick={() => updateRecurring(rule.id, { active: rule.active === false })}
+                      aria-label={rule.active === false ? 'Resume' : 'Pause'}
+                    >
+                      {rule.active === false ? '▶️' : '⏸️'}
+                    </button>
+                    <button className="icon-btn" onClick={() => setRecurringForm(rule)}>
+                      ✏️
+                    </button>
+                    <button className="icon-btn" onClick={() => confirmDeleteRecurring(rule)}>
+                      🗑️
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })}
+      </div>
+
+      <div key={`accounts-${revision}`} hidden={section !== 'accounts'}>
+        {/* Accounts */}
+        <div className="page-header" style={{ marginTop: 18, marginBottom: 8 }}>
+          <h2 className="section-title" style={{ margin: 0 }}>
+            Accounts
+          </h2>
+          {!accountForm && (
+            <button className="btn btn-ghost" onClick={() => setAccountForm({})}>
+              + Add
+            </button>
+          )}
+        </div>
+        {accountForm && (
+          <AccountForm
+            initial={accountForm.id ? accountForm : null}
+            defaultCurrency={currency}
+            onSave={saveAccount}
+            onCancel={() => setAccountForm(null)}
+          />
+        )}
+        {currenciesPresent(accounts).map((code) => {
+          const list = accounts.filter((a) => a.currency === code)
+          if (!list.length) return null
+          return (
+            <div key={code} style={{ marginBottom: 10 }}>
+              {currenciesPresent(accounts).length > 1 && (
+                <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 700, margin: '6px 2px' }}>
+                  {currencyLabel(code)} ({code})
+                </div>
+              )}
+              {list.map((acc) => (
+                <div className="list-row" key={acc.id}>
+                  <span className="dot" style={{ background: acc.color, width: 12, height: 12 }} />
+                  <div className="row-main">
+                    <div className="row-title">{acc.name}</div>
                     <div className="row-sub">
-                      {formatMoney(rule.amount, rule.currency)} · {FREQUENCIES[rule.frequency]?.label}
-                      {rule.frequency !== 'monthly' && (
-                        <> · {formatMoney(monthlyEquivalent(rule), rule.currency)}/mo</>
-                      )}
-                      {next && ` · next ${next.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`}
+                      {ACCOUNT_TYPES.find((t) => t.key === acc.type)?.label} ·{' '}
+                      {formatMoney(accountBalance(acc.id, transactions), acc.currency)}
                     </div>
                   </div>
-                  <button
-                    className="icon-btn"
-                    onClick={() => updateRecurring(rule.id, { active: rule.active === false })}
-                    aria-label={rule.active === false ? 'Resume' : 'Pause'}
-                  >
-                    {rule.active === false ? '▶️' : '⏸️'}
-                  </button>
-                  <button className="icon-btn" onClick={() => setRecurringForm(rule)}>
+                  <button className="icon-btn" onClick={() => setAccountForm(acc)}>
                     ✏️
                   </button>
-                  <button className="icon-btn" onClick={() => confirmDeleteRecurring(rule)}>
+                  <button className="icon-btn" onClick={() => confirmDeleteAccount(acc)}>
                     🗑️
                   </button>
                 </div>
-              )
-            })}
-          </div>
-        )
-      })}
-
-      {/* Accounts */}
-      <div className="page-header" style={{ marginTop: 18, marginBottom: 8 }}>
-        <h2 className="section-title" style={{ margin: 0 }}>
-          Accounts
-        </h2>
-        {!accountForm && (
-          <button className="btn btn-ghost" onClick={() => setAccountForm({})}>
-            + Add
-          </button>
-        )}
-      </div>
-      {accountForm && (
-        <AccountForm initial={accountForm.id ? accountForm : null} onSave={saveAccount} onCancel={() => setAccountForm(null)} />
-      )}
-      {CURRENCY_CODES.map((code) => {
-        const list = accounts.filter((a) => a.currency === code)
-        if (!list.length) return null
-        return (
-          <div key={code} style={{ marginBottom: 10 }}>
-            <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 700, margin: '6px 2px' }}>
-              {CURRENCIES[code].label} ({code})
+              ))}
             </div>
-            {list.map((acc) => (
-              <div className="list-row" key={acc.id}>
-                <span className="dot" style={{ background: acc.color, width: 12, height: 12 }} />
+          )
+        })}
+      </div>
+
+      <div key={`categories-${revision}`} hidden={section !== 'categories'}>
+        {/* Categories */}
+        <div className="page-header" style={{ marginTop: 18, marginBottom: 8 }}>
+          <h2 className="section-title" style={{ margin: 0 }}>
+            Categories
+          </h2>
+          {!categoryForm && (
+            <button className="btn btn-ghost" onClick={() => setCategoryForm({})}>
+              + Add
+            </button>
+          )}
+        </div>
+        {categoryForm && (
+          <CategoryForm initial={categoryForm.id ? categoryForm : null} onSave={saveCategory} onCancel={() => setCategoryForm(null)} />
+        )}
+
+        {[
+          { title: 'Income', list: incomeCats },
+          { title: 'Expense', list: expenseCats },
+        ].map((group) => (
+          <div key={group.title} style={{ marginBottom: 10 }}>
+            <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 700, margin: '6px 2px' }}>
+              {group.title}
+            </div>
+            {group.list.length === 0 && <div className="empty">No {group.title.toLowerCase()} categories.</div>}
+            {group.list.map((cat) => (
+              <div className="list-row" key={cat.id}>
+                <span className="tx-icon" style={{ width: 36, height: 36, background: `${cat.color}22` }}>
+                  {cat.emoji}
+                </span>
                 <div className="row-main">
-                  <div className="row-title">{acc.name}</div>
-                  <div className="row-sub">
-                    {ACCOUNT_TYPES.find((t) => t.key === acc.type)?.label} ·{' '}
-                    {formatMoney(accountBalance(acc.id, transactions), acc.currency)}
-                  </div>
+                  <div className="row-title">{cat.name}</div>
                 </div>
-                <button className="icon-btn" onClick={() => setAccountForm(acc)}>
+                <button className="icon-btn" onClick={() => setCategoryForm(cat)}>
                   ✏️
                 </button>
-                <button className="icon-btn" onClick={() => confirmDeleteAccount(acc)}>
+                <button className="icon-btn" onClick={() => confirmDeleteCategory(cat)}>
                   🗑️
                 </button>
               </div>
             ))}
           </div>
-        )
-      })}
-
-      {/* Categories */}
-      <div className="page-header" style={{ marginTop: 18, marginBottom: 8 }}>
-        <h2 className="section-title" style={{ margin: 0 }}>
-          Categories
-        </h2>
-        {!categoryForm && (
-          <button className="btn btn-ghost" onClick={() => setCategoryForm({})}>
-            + Add
-          </button>
-        )}
+        ))}
       </div>
-      {categoryForm && (
-        <CategoryForm initial={categoryForm.id ? categoryForm : null} onSave={saveCategory} onCancel={() => setCategoryForm(null)} />
+
+      {section === 'data' && (
+        <TrackerData onReset={() => {
+          setAccountForm(null)
+          setCategoryForm(null)
+          setRecurringForm(null)
+          setRevision((v) => v + 1)
+        }} />
       )}
 
-      {[
-        { title: 'Income', list: incomeCats },
-        { title: 'Expense', list: expenseCats },
-      ].map((group) => (
-        <div key={group.title} style={{ marginBottom: 10 }}>
-          <div className="muted" style={{ fontSize: '0.78rem', fontWeight: 700, margin: '6px 2px' }}>
-            {group.title}
-          </div>
-          {group.list.length === 0 && <div className="empty">No {group.title.toLowerCase()} categories.</div>}
-          {group.list.map((cat) => (
-            <div className="list-row" key={cat.id}>
-              <span className="tx-icon" style={{ width: 36, height: 36, background: `${cat.color}22` }}>
-                {cat.emoji}
-              </span>
-              <div className="row-main">
-                <div className="row-title">{cat.name}</div>
-              </div>
-              <button className="icon-btn" onClick={() => setCategoryForm(cat)}>
-                ✏️
-              </button>
-              <button className="icon-btn" onClick={() => confirmDeleteCategory(cat)}>
-                🗑️
-              </button>
-            </div>
-          ))}
-        </div>
-      ))}
-
-      <button className="btn btn-danger btn-block" style={{ marginTop: 22 }} onClick={handleLogout}>
+      <button className="btn btn-ghost btn-block" style={{ marginTop: 22 }} onClick={handleLogout}>
         Log out
       </button>
     </div>

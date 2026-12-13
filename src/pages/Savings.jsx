@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import { useData } from '../context/DataContext'
 import CurrencyToggle from '../components/CurrencyToggle'
 import ProgressRing from '../components/ProgressRing'
-import { CURRENCY_CODES, currencySymbol, formatMoney } from '../utils/currency'
+import ColorSwatches from '../components/ColorSwatches'
+import CurrencyPicker from '../components/CurrencyPicker'
+import { currencySymbol, formatMoney } from '../utils/currency'
 import { PALETTE } from '../utils/constants'
 import {
   averageMonthlySaving,
@@ -44,21 +46,7 @@ function GoalForm({ initial, defaultCurrency, onSave, onCancel }) {
         />
       </div>
 
-      <div className="field">
-        <label>Currency</label>
-        <div className="segmented full">
-          {CURRENCY_CODES.map((c) => (
-            <button
-              type="button"
-              key={c}
-              className={currency === c ? 'active' : ''}
-              onClick={() => setCurrency(c)}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-      </div>
+      <CurrencyPicker value={currency} onChange={setCurrency} />
 
       <div className="field">
         <label>Target amount</label>
@@ -89,16 +77,7 @@ function GoalForm({ initial, defaultCurrency, onSave, onCancel }) {
 
       <div className="field">
         <label>Colour</label>
-        <div className="color-swatches">
-          {PALETTE.map((c) => (
-            <span
-              key={c}
-              className={`swatch ${color === c ? 'active' : ''}`}
-              style={{ background: c }}
-              onClick={() => setColor(c)}
-            />
-          ))}
-        </div>
+        <ColorSwatches value={color} onChange={setColor} />
       </div>
 
       <div className="btn-row">
@@ -147,33 +126,10 @@ function FundForm({ initial, defaultCurrency, onSave, onCancel }) {
           placeholder="e.g. School fees"
         />
       </div>
-      <div className="field">
-        <label>Currency</label>
-        <div className="segmented full">
-          {CURRENCY_CODES.map((c) => (
-            <button
-              type="button"
-              key={c}
-              className={currency === c ? 'active' : ''}
-              onClick={() => setCurrency(c)}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-      </div>
+      <CurrencyPicker value={currency} onChange={setCurrency} />
       <div className="field">
         <label>Colour</label>
-        <div className="color-swatches">
-          {PALETTE.map((c) => (
-            <span
-              key={c}
-              className={`swatch ${color === c ? 'active' : ''}`}
-              style={{ background: c }}
-              onClick={() => setColor(c)}
-            />
-          ))}
-        </div>
+        <ColorSwatches value={color} onChange={setColor} />
       </div>
       <div className="btn-row">
         <button className="btn btn-ghost" style={{ flex: 1 }} onClick={onCancel}>

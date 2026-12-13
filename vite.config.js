@@ -12,9 +12,9 @@ export default defineConfig({
       manifest: {
         name: 'FinanceTracker',
         short_name: 'Finance',
-        description: 'Track money across IDR and NTD, and know what to do about it.',
-        theme_color: '#3b6fd4',
-        background_color: '#f4f8ff',
+        description: 'Track spending, manage budgets and plan savings across currencies.',
+        theme_color: '#116553',
+        background_color: '#f5f8f6',
         display: 'standalone',
         orientation: 'portrait',
         start_url: '/',

@@ -18,7 +18,9 @@
     "fb:ai": "firebase init ailogic"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
     "firebase": "^12.15.0",
+    "lucide-react": "^1.91.0",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "react-router-dom": "^7.18.0",

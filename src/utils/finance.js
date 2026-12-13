@@ -1,3 +1,4 @@
+import { ACCOUNT_TYPES } from './constants'
 import { inRange } from './dates'
 
 // Normalizes a Firestore timestamp / string / Date into a JS Date.
@@ -33,6 +34,28 @@ export function totalBalance(currency, accounts, transactions) {
     .reduce((sum, a) => sum + accountBalance(a.id, transactions), 0)
 }
 
+// Where that total actually sits: one group per account type (cash, bank,
+// e-wallet, …) for a currency, each carrying the accounts that make it up.
+// "How much do I have" and "how much of it is cash in my pocket" are different
+// questions, and only the second one tells you what you can spend without a card.
+//
+// Groups keep ACCOUNT_TYPES order so the list doesn't reshuffle as balances move,
+// and empty ones are dropped — someone holding only cash sees one row, not four.
+// An account with a missing or unrecognized type falls into "other" rather than
+// vanishing, so the groups always add up to totalBalance().
+export function balanceByType(currency, accounts, transactions) {
+  const groups = ACCOUNT_TYPES.map((t) => ({ ...t, balance: 0, accounts: [] }))
+  const other = groups.find((g) => g.key === 'other')
+  for (const acc of accounts) {
+    if (acc.currency !== currency) continue
+    const group = groups.find((g) => g.key === acc.type) || other
+    const balance = accountBalance(acc.id, transactions)
+    group.balance += balance
+    group.accounts.push({ id: acc.id, name: acc.name, color: acc.color, balance })
+  }
+  return groups.filter((g) => g.accounts.length > 0)
+}
+
 // A transaction tagged with `debtId` moves money in or out of a debt: borrowing
 // from a friend, or paying them back. It is a real cash movement, so balances
 // count it — but it is not income or expense. Borrowed money isn't earnings, and
@@ -40,6 +63,19 @@ export function totalBalance(currency, accounts, transactions) {
 // movement is reported separately, by the coach.
 export function isDebtMovement(tx) {
   return Boolean(tx.debtId)
+}
+
+// The cash that changed hands when the debt started: the notes you handed over
+// when you lent, or the money that landed when you borrowed. Recording a debt
+// without it left the app claiming you still had money you had already given away.
+//
+// It carries the same `debtId` as a repayment, so balances move and income/expense
+// still ignore it — but the debt's own size is already the `principal`, so the
+// outstanding figure must not count this as well. That is why it is flagged, and
+// why debtSummary() skips it: without the flag, lending Rp 500k would show as
+// Rp 1m owed to you.
+export function isDebtOpening(tx) {
+  return Boolean(tx.debtId && tx.debtOpening)
 }
 
 // Money that passes through your account without ever being yours to spend.

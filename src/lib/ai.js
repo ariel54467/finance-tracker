@@ -1,4 +1,5 @@
 import { firebaseApp, isFirebaseConfigured } from './firebase'
+import { currencyLabel, currencySymbol, FALLBACK_CURRENCY } from '../utils/currency'
 
 // Firebase AI Logic ships inside the Firebase SDK, so the chat needs no backend
 // of its own. The Gemini Developer API backend has a free tier and no billing
@@ -15,7 +16,7 @@ export const isAiAvailable = isFirebaseConfigured
 // the model a snapshot with preformatted figures; the model's only job is to
 // choose which of them to say and to say it kindly. An LLM doing mental
 // arithmetic on someone's debt is a liability, so it is told not to.
-const SYSTEM_INSTRUCTION = `You are the money coach inside FinanceTracker, a personal finance app for someone living across Indonesia (IDR) and Taiwan (NTD).
+const SYSTEM_INSTRUCTION = `You are the money coach inside FinanceTracker, a personal finance app. The user's own currencies are named in the snapshot; they may keep money in one currency or in several, anywhere in the world. Never assume a country.
 
 You will be given a JSON snapshot of the user's finances. It is the ONLY source of truth available to you.
 
@@ -32,7 +33,7 @@ How to answer:
 - Debts here are informal — money between friends and family. Treat them as relationships, not accounts. Missing an agreed date costs trust, and that matters more than any interest rate would.
 - Never be moralistic or shaming about spending. Be practical and warm, the way a level-headed friend would be.
 - If the snapshot shows things going well, say so plainly rather than manufacturing a concern.
-- Write in the user's currency as it appears in the snapshot. Never convert between IDR and NTD.`
+- Write in the user's currency as it appears in the snapshot, and never convert between their currencies.`
 
 let cachedModel = null
 
@@ -154,11 +155,16 @@ function localDateString(date = new Date()) {
 //
 // The category is constrained to an enum of the user's own category ids, so it
 // picks from what exists rather than inventing a plausible-sounding one.
-export async function scanReceipt(file, { categories = [], currency = 'IDR' } = {}) {
+export async function scanReceipt(
+  file,
+  { categories = [], currency = FALLBACK_CURRENCY, currencies = [] } = {},
+) {
   const { getAI, getGenerativeModel, GoogleAIBackend, Schema } = await import('firebase/ai')
 
   const expenseCategories = categories.filter((c) => c.kind === 'expense')
   const categoryIds = expenseCategories.map((c) => c.id)
+  // The model may only answer with a currency this person actually uses.
+  const codes = currencies.length ? currencies : [currency]
 
   const responseSchema = Schema.object({
     properties: {
@@ -166,8 +172,10 @@ export async function scanReceipt(file, { categories = [], currency = 'IDR' } = 
         description: 'The total actually paid, as a plain number with no currency symbol or separators.',
       }),
       currency: Schema.enumString({
-        enum: ['IDR', 'NTD'],
-        description: 'IDR for Indonesian Rupiah (Rp), NTD for New Taiwan Dollar (NT$).',
+        enum: codes,
+        description: codes
+          .map((c) => `${c} for ${currencyLabel(c)} (${currencySymbol(c)})`)
+          .join('; '),
       }),
       date: Schema.string({
         description: 'Date on the receipt as YYYY-MM-DD. Use an empty string if not visible.',
@@ -202,7 +210,7 @@ export async function scanReceipt(file, { categories = [], currency = 'IDR' } = 
 
 Rules:
 - "amount" is the final total paid, after any discount, not the subtotal and not a single line item.
-- Amounts in Rupiah are large and use "." as a thousands separator: "Rp 25.000" is 25000, not 25.
+- Thousands separators differ by country: "Rp 25.000" and "25,000" are both 25000, while "$25.00" is 25. Read the separator from the receipt rather than assuming.
 - If you cannot read the total clearly, still return your best reading and set confidence to "low".
 - Today is ${localDateString()}. The user's active currency is ${currency}.
 
@@ -226,7 +234,7 @@ ${categoryList || '(no categories available)'}`
 
   return {
     amount: Number.isFinite(amount) && amount > 0 ? amount : null,
-    currency: parsed.currency === 'NTD' || parsed.currency === 'IDR' ? parsed.currency : currency,
+    currency: codes.includes(parsed.currency) ? parsed.currency : currency,
     date,
     merchant: (parsed.merchant || '').trim(),
     categoryId: known.has(parsed.categoryId) ? parsed.categoryId : null,

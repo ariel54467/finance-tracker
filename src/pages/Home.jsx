@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { ArrowDownLeft, ArrowUpRight, Plus } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import {
   Bar,
@@ -15,7 +16,7 @@ import PeriodSelector from '../components/PeriodSelector'
 import TransactionList from '../components/TransactionList'
 import { formatCompact, formatMoney } from '../utils/currency'
 import { periodBuckets, periodLabel, periodRange } from '../utils/dates'
-import { summarize, totalBalance, trendData } from '../utils/finance'
+import { balanceByType, summarize, totalBalance, trendData } from '../utils/finance'
 import { budgetStatus } from '../utils/advice'
 import {
   debtSummary,
@@ -44,11 +45,11 @@ export default function Home() {
     currency,
     loading,
     deleteTransaction,
-    addTransaction,
-    updateRecurring,
+    postRecurring,
   } = useData()
   const [period, setPeriod] = useState('month')
   const [posting, setPosting] = useState(false)
+  const [postingError, setPostingError] = useState('')
 
   const budget = settings.budgets?.[currency]
   const savingsTarget = settings.savingsTargets?.[currency]
@@ -90,7 +91,7 @@ export default function Home() {
     [currency, debts, transactions],
   )
 
-  // Everything held, across both currencies, in whichever one is on screen.
+  // Everything held, across every currency, shown in whichever one is on screen.
   const worth = useMemo(
     () => netWorth(currency, accounts, transactions, settings),
     [currency, accounts, transactions, settings],
@@ -116,6 +117,12 @@ export default function Home() {
   )
   const balance = useMemo(
     () => totalBalance(currency, accounts, transactions),
+    [currency, accounts, transactions],
+  )
+  // Cash in hand vs money in the bank — one total hides which of the two you can
+  // actually reach right now.
+  const split = useMemo(
+    () => balanceByType(currency, accounts, transactions),
     [currency, accounts, transactions],
   )
   const trend = useMemo(
@@ -144,19 +151,11 @@ export default function Home() {
   // bill's real amount often differs from the planned one.
   async function postDue({ rule, occurrences }) {
     setPosting(true)
+    setPostingError('')
     try {
-      for (const date of occurrences) {
-        await addTransaction({
-          type: rule.kind === 'income' ? 'income' : 'expense',
-          amount: Number(rule.amount) || 0,
-          currency: rule.currency,
-          accountId: rule.accountId,
-          categoryId: rule.categoryId,
-          note: rule.name,
-          date,
-        })
-      }
-      await updateRecurring(rule.id, { lastPostedAt: occurrences[occurrences.length - 1] })
+      await postRecurring(rule, occurrences)
+    } catch {
+      setPostingError('Could not save the scheduled entries. Check your connection and try again.')
     } finally {
       setPosting(false)
     }
@@ -184,6 +183,18 @@ export default function Home() {
         <PeriodSelector value={period} onChange={setPeriod} />
       </div>
 
+      {!recent.length && (
+        <div className="first-entry card">
+          <div>
+            <h2>Start tracking in {currency}</h2>
+            <p>Record your first income or expense to update your balance.</p>
+          </div>
+          <button className="btn btn-primary data-action" onClick={() => navigate('/add')}>
+            <Plus size={17} /> Add transaction
+          </button>
+        </div>
+      )}
+
       {bStatus.level === 'over' && (
         <div className="banner banner-warn">
           🚨 Over budget by {formatMoney(bStatus.expense - bStatus.limit, currency)} this month.
@@ -195,10 +206,11 @@ export default function Home() {
         </div>
       )}
 
+      {postingError && <p role="alert" className="error-text">{postingError}</p>}
       {/* Bills that have come due but aren't in the ledger yet. */}
       {due.length > 0 && (
-        <section className="dashboard-panel">
-          <h2 className="section-title">Bills to confirm</h2>
+        <section className="dashboard-panel" style={{ marginBottom: 18 }}>
+          <h2 className="section-title">Scheduled entries to confirm</h2>
           <div className="card">
             <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 10 }}>
               These were scheduled and have come due. Confirm the ones that actually happened.
@@ -237,6 +249,25 @@ export default function Home() {
             <div className="card summary-balance">
               <div className="summary-label">Total balance · {currency}</div>
               <div className="summary-value">{formatMoney(balance, currency)}</div>
+              {split.length > 1 && (
+                <div className="balance-split">
+                  {split.map((group) => (
+                    <div className="balance-split-row" key={group.key}>
+                      <span className="balance-split-name">
+                        <span aria-hidden="true">{group.emoji}</span> {group.label}
+                        {group.accounts.length > 1 && (
+                          <span className="balance-split-count">
+                            {group.accounts.length} accounts
+                          </span>
+                        )}
+                      </span>
+                      <span className="balance-split-amount">
+                        {formatMoney(group.balance, currency)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {worth.parts.length > 1 && worth.complete && (
                 <div className="worth-line">
                   {formatMoney(worth.total, currency)} across everything ·{' '}
@@ -255,13 +286,13 @@ export default function Home() {
             </div>
             <div className="card">
               <div className="summary-label">
-                <span className="dot" style={{ background: 'var(--income)' }} /> Income
+                <ArrowDownLeft className="metric-icon in" size={32} /> Income
               </div>
               <div className="summary-value income">{formatMoney(summary.income, currency)}</div>
             </div>
             <div className="card">
               <div className="summary-label">
-                <span className="dot" style={{ background: 'var(--expense)' }} /> Expense
+                <ArrowUpRight className="metric-icon out" size={32} /> Expense
               </div>
               <div className="summary-value expense">{formatMoney(summary.expense, currency)}</div>
             </div>
@@ -276,7 +307,9 @@ export default function Home() {
               {formatMoney(Math.max(spend.amount, 0), currency)}
             </div>
             <div className="safe-sub muted">
-              {spend.tight ? (
+              {!recent.length && !recurring.length && !debts.length ? (
+                <>Your spending estimate will appear as you add entries.</>
+              ) : spend.tight ? (
                 <>Everything you have is already committed this month.</>
               ) : (
                 <>
@@ -357,7 +390,10 @@ export default function Home() {
               </>
             ) : (
               <div className="empty" style={{ padding: '12px 8px' }}>
-                No budget set for {currency}. Add one in <b>Settings</b> to track your limit.
+                No budget set for {currency}.{' '}
+                <button className="link-btn" onClick={() => navigate('/settings?section=budgets')}>
+                  Set a monthly budget
+                </button>
               </div>
             )}
           </div>
@@ -457,7 +493,7 @@ export default function Home() {
                 </div>
                 {allDebt.complete && allDebt.owe > debtInfo.totalOwe && (
                   <div className="muted" style={{ fontSize: '0.8rem', marginTop: 6 }}>
-                    {formatMoney(allDebt.owe, currency)} owed in total across both currencies.
+                    {formatMoney(allDebt.owe, currency)} owed in total, across all your currencies.
                   </div>
                 )}
                 {debtInfo.overdue.length > 0 && (
@@ -496,7 +532,7 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="dashboard-panel chart-panel">
+        {recent.length > 0 && <section className="dashboard-panel chart-panel">
           <h2 className="section-title">Income vs Expense</h2>
           <div className="card">
             <div className="chart-wrap">
@@ -521,7 +557,7 @@ export default function Home() {
               </ResponsiveContainer>
             </div>
           </div>
-        </section>
+        </section>}
 
         <section className="dashboard-panel activity-panel">
           <div className="panel-head">

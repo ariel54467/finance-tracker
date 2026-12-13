@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -36,6 +37,7 @@ export function AuthProvider({ children }) {
       if (name) await updateProfile(cred.user, { displayName: name })
       return cred.user
     },
+    resetPassword: (email) => sendPasswordResetEmail(auth, email),
     signIn: (email, password) => signInWithEmailAndPassword(auth, email, password),
     signInWithGoogle: () => signInWithPopup(auth, googleProvider),
     logout: () => signOut(auth),

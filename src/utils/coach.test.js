@@ -180,6 +180,22 @@ describe('committedOutflows', () => {
 })
 
 describe('dueRecurring', () => {
+  it('includes the first due date when the rule starts today', () => {
+    const today = bill({ dayOfMonth: 10, startDate: REF })
+    expect(dueRecurring('IDR', [today], REF)[0].occurrences).toHaveLength(1)
+  })
+
+  it('does not charge a confirmed bill twice on its due date', () => {
+    const today = bill({ dayOfMonth: 10, lastPostedAt: new Date(2026, 2, 10) })
+    expect(committedOutflows('IDR', [today], REF).expense).toBe(0)
+    expect(nextOccurrence(today, REF)).toEqual(new Date(2026, 3, 10))
+    const forecast = cashflowForecast({
+      currency: 'IDR', accounts: ACCOUNTS, transactions: [tx({ amount: 2000000 })],
+      recurring: [today], months: 1, ref: REF,
+    })
+    expect(forecast.endBalance).toBe(-2000000)
+  })
+
   it('surfaces a bill that has come due but was never posted', () => {
     const due = dueRecurring('IDR', [bill({ dayOfMonth: 5 })], REF)
     expect(due).toHaveLength(1)

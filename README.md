@@ -1,16 +1,16 @@
 
 # FinanceTracker
 
-A personal finance tracker for managing money across **two currencies** — Indonesian Rupiah (IDR) and New Taiwan Dollar (NTD) — built with React + Vite and Firebase (Auth + Firestore).
+A personal finance tracker for managing money in **one currency or several** — pick yours from a catalogue of ~60, and the app only ever asks about those. Built with React + Vite and Firebase (Auth + Firestore).
 
 ## Features
 
-- **Auth** — email/password sign-up & sign-in, plus Google sign-in.
-- **Home** — total balance, income & expense for the selected period (Day / Week / Month / Year) and an Income-vs-Expense chart. A currency toggle (IDR / NTD) switches the whole view.
+- **Auth** — email/password sign-up and sign-in, password recovery by email, and Google sign-in.
+- **Home** — total balance, income & expense for the selected period (Day / Week / Month / Year) and an Income-vs-Expense chart. With more than one currency, a toggle switches the whole view; with one, it stays out of the way.
 - **Add** — four transaction types:
   - **Income** / **Expense** — pick an account + a custom category.
   - **Transfer** — move money between two same-currency accounts (e.g. cash ↔ bank).
-  - **Exchange** — convert between currencies (IDR ↔ NTD); records both amounts and derives the rate.
+  - **Exchange** — convert between two of your currencies; records both amounts and derives the rate. Hidden unless you keep more than one.
 - **Budget & alerts** — set a monthly spending limit per currency; Home shows a budget progress bar and warns when you near (≥80%) or exceed it.
 - **Savings goal** — set a monthly savings target per currency and track progress toward it.
 - **Debts** — informal debts with friends and family, both directions. Outstanding balances are derived from the ledger; the app works out a payoff order and tells you when each clears.
@@ -21,7 +21,9 @@ A personal finance tracker for managing money across **two currencies** — Indo
 - **Insights** — expense-by-category donut, six-month cash-flow forecast, balance-over-time, income-vs-expense bars, net saved & savings rate.
 - **History** — the full ledger with search and filters by type, account, category and date. Transactions can be edited.
 - **Settings** — customizable **accounts** and **categories**, recurring bills, monthly budget, savings goals and per-category caps.
-- Soft blue UI, mobile-first with a bottom tab bar.
+- **Data & reset** in Settings offers a JSON export and a separate permanent reset. Sync all devices first. With an internet connection, type `RESET` to clear records in every currency, including budgets and preferences. Sign-in stays intact. Default categories and empty Cash and Bank accounts use the selected currency. JSON is for keeping a copy and there is no in-app import.
+- The dashboard and History use one live ledger. History displays 50 matches at a time and calculates totals across all matches, excluding debt and earmarked movements. Large ledgers may require more initial Firestore reads.
+- Mobile bottom navigation and a desktop sidebar.
 
 ## How the advice works
 
@@ -37,13 +39,26 @@ so the split is deliberate: **the engine decides the numbers, the AI only choose
 which of them to say.** With AI off, unconfigured or rate-limited, the Coach page
 still shows the complete plan.
 
-### Debt repayments and the ledger
+### Debts and the ledger
 
-A repayment is a real transaction tagged with a `debtId`. Balances count it —
+Debt movements are real transactions tagged with a `debtId`. Balances count them —
 the cash genuinely moves — but income and expense statistics do not. Borrowing
 from a friend is not income, and counting it would inflate your savings rate and
 mislead the budget. Debt movement is reported on its own, and the coach treats
 planned repayment as a commitment alongside bills.
+
+Recording a debt is two facts, not one: who owes what, and the cash that changed
+hands to create it. Lending Rp 500,000 takes it out of the account you choose and
+leaves it out of the month's expenses — you have not spent it, it is owed back to
+you. The cash movement is dated when you record it, so a month already reported on
+keeps the figures it reported; the money shows up from that day forward, which is
+also when it starts affecting what is safe to spend.
+
+That opening movement carries `debtOpening: true` alongside its `debtId`. The debt's
+size is already its `principal`, so the outstanding calculation skips it — without
+the flag, lending Rp 500,000 would read as Rp 1,000,000 owed. Editing a debt never
+moves money again, and debts recorded before this existed are left exactly as they
+were.
 
 ## Run Locally
 
@@ -94,19 +109,20 @@ service cloud.firestore {
 
 All data lives under `users/{uid}/…`:
 
-- `accounts/{id}` — `{ name, currency: "IDR"|"NTD", type, color, createdAt }`
+- `accounts/{id}` — `{ name, currency, type, color, createdAt }` (`currency` is any code in `utils/currency.js`)
 - `categories/{id}` — `{ name, kind: "income"|"expense", color, emoji, createdAt }`
 - `transactions/{id}`:
   - income/expense — `{ type, amount, currency, accountId, categoryId, note, date }`
   - transfer — `{ type:"transfer", amount, currency, fromAccountId, toAccountId, note, date }`
   - exchange — `{ type:"exchange", fromAccountId, fromCurrency, fromAmount, toAccountId, toCurrency, toAmount, rate, note, date }`
-  - a repayment carries an extra `debtId` linking it to a debt
+  - a debt movement carries an extra `debtId`; the one that created the debt also carries `debtOpening: true`
 - `debts/{id}` — `{ person, direction: "owe"|"owed", principal, currency, dueDate, note, color, settledAt }`
   (informal debts only — no interest, no minimum payment). Outstanding is derived from linked transactions.
 - `recurring/{id}` — `{ name, kind, amount, currency, accountId, categoryId, frequency: "weekly"|"monthly"|"yearly", dayOfMonth|weekday, startDate, endDate, active, lastPostedAt }`
-- `settings/preferences` — `{ budgets, savingsTargets, categoryBudgets, aiEnabled, aiIncludeNotes }`
+- `settings/preferences` — `{ currencies, budgets, savingsTargets, categoryBudgets, fxRates, regularIncomeCategories, aiEnabled, aiIncludeNotes }`
+  (`currencies` is the list the user picked; absent for older accounts, where it falls back to the currencies their accounts are held in)
 
-Account balances are computed client-side from transactions. On first login, a starter set of accounts and categories is seeded automatically.
+Account balances are computed client-side from transactions. On first login, a starter set of categories is seeded, plus a Cash and a Bank account in the currency guessed from the browser locale.
 
 ## Project structure
 
@@ -117,7 +133,8 @@ src/
   context/                 AuthContext, DataContext (live subscriptions + CRUD)
   utils/                   currency, dates, finance (balances), advice (reactive tips),
                            coach (debt/forecast/safe-to-spend engine), constants
-  components/              TabBar, CurrencyToggle, PeriodSelector, TransactionList,
+  components/              TabBar, CurrencyToggle, CurrencyPicker, PeriodSelector,
+                           TransactionList, Field, ColorSwatches, DebtForm,
                            ProgressRing, ProtectedRoute
   pages/                   Login, Home, AddTransaction, Insights, Debts, History,
                            Coach, Settings
