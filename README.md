@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="https://financetracker-56832.web.app/"><strong>Open FinanceTracker</strong></a> ·
+  <a href="#preview-with-sample-data">Preview with sample data</a> ·
   <a href="#install-on-your-phone">Install on your phone</a> ·
   <a href="#run-locally">Run locally</a>
 </p>
@@ -19,6 +20,16 @@
 The **Safe to spend** card on Home starts with your balance, adds income due this month, and subtracts upcoming bills, planned debt payments, earmarked funds, and the amount still needed for your savings target. Your remaining monthly budget sets the upper limit.
 
 For example, if you have $900 in the bank, $300 in bills due, and $100 left to save, you have $500 available. If your budget has only $240 left and there are 12 days to go, Home shows **$20 a day**.
+
+## How the dashboard gets that number
+
+| Step | Implementation |
+| --- | --- |
+| Read the ledger | [DataContext.jsx](src/context/DataContext.jsx) subscribes to the signed-in user’s Firestore records and shares them across React views. |
+| Derive balances | [finance.js](src/utils/finance.js) tracks account movements separately from spending. Lending someone $50 reduces your balance without adding $50 to monthly expenses. |
+| Calculate the daily amount | [`safeToSpend`](src/utils/coach.js) takes the lower of available funds and the remaining budget, then divides any positive remainder by the days left, including today. |
+
+**Try it without a Firebase account.** After [installing dependencies](#run-locally), run `node verify.local.mjs` to view the dashboard and mobile layouts with [in-memory sample records](verify.local.mjs). The calculations run in the browser with AI turned off.
 
 ## Features
 
