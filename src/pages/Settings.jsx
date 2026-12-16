@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import InstallApp from '../components/InstallApp'
 import TrackerData from '../components/TrackerData'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
@@ -756,6 +757,7 @@ export default function Settings() {
           <h1 className="page-title">Settings</h1>
           <p className="page-sub">{user?.displayName || user?.email}</p>
         </div>
+        <InstallApp />
       </div>
 
       <nav className="settings-nav" aria-label="Settings sections">

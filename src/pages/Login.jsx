@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, UserRound } from 'lucide-react'
-import { Navigate } from 'react-router-dom'
+import InstallApp from '../components/InstallApp'
+import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { Field } from '../components/Field'
 
@@ -37,7 +38,9 @@ export default function Login() {
     setError('')
   }
 
-  if (user) return <Navigate to="/" replace />
+  const { state } = useLocation()
+  const destination = ['/add', '/history', '/coach'].includes(state?.from) ? state.from : '/'
+  if (user) return <Navigate to={destination} replace />
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -181,6 +184,7 @@ export default function Login() {
               {recovery ? 'Back to sign in' : signup ? 'Sign in' : 'Sign up'}
             </button>
           </p>
+          {mode === 'signin' && <InstallApp />}
         </div>
       </div>
     </main>

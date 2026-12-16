@@ -40,6 +40,12 @@ export default function AddTransaction() {
     updateTransaction,
   } = useData()
 
+  // A home-screen shortcut can launch the form without an in-app back entry.
+  function leaveForm() {
+    if (window.history.state?.idx > 0) navigate(-1)
+    else navigate('/', { replace: true })
+  }
+
   const editing = Boolean(id)
   const existing = editing ? transactions.find((t) => t.id === id) : null
 
@@ -259,7 +265,8 @@ export default function AddTransaction() {
     try {
       if (editing) await updateTransaction(id, payload)
       else await addTransaction(payload)
-      navigate(editing ? -1 : '/')
+      if (editing) leaveForm()
+      else navigate('/', { replace: true })
     } catch (err) {
       setError('Could not save. ' + (err?.message || ''))
       setBusy(false)
@@ -292,7 +299,7 @@ export default function AddTransaction() {
     <div className="page form-page">
       <div className="page-header">
         <h1 className="page-title">{editing ? 'Edit' : 'Add'}</h1>
-        <button className="btn btn-ghost" onClick={() => navigate(-1)}>
+        <button className="btn btn-ghost" onClick={leaveForm}>
           Cancel
         </button>
       </div>

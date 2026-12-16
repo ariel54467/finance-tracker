@@ -3,7 +3,7 @@
   width: min(100%, 520px);
   margin: 0 auto;
   min-height: 100svh;
-  padding: 0 0 88px;
+  padding: env(safe-area-inset-top) 0 calc(96px + env(safe-area-inset-bottom));
   position: relative;
 }
 
@@ -676,7 +676,7 @@
 
 .auth-content {
   align-self: center;
-  padding: 56px 0;
+  padding: 38px 0;
   width: min(78%, 374px);
   margin-inline: auto;
   min-width: 0;
@@ -758,7 +758,7 @@
 }
 
 .auth-footer {
-  margin-top: 28px;
+  margin-top: 22px;
   text-align: center;
   font-size: .92rem;
   color: var(--text-muted);
@@ -1541,7 +1541,8 @@
   position: sticky;
   top: 0;
   z-index: 60;
-  padding: 9px 16px calc(9px + env(safe-area-inset-top));
+  padding: calc(9px + env(safe-area-inset-top)) 16px 9px;
+  grid-column: 1 / -1;
   font-size: 0.8rem;
   font-weight: 600;
   text-align: center;
@@ -1881,4 +1882,65 @@ button:enabled:hover, .tab:hover, .tab-add:hover { filter: brightness(.95); }
 @media (max-width: 530px) {
   .settings-nav { display: grid; grid-template-columns: repeat(3, 1fr); }
   .settings-nav button { padding: 5px 2px; font-size: .82rem; }
+}
+
+/* Home screen installation */
+.install-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: .88rem;
+  font-weight: 650;
+  min-height: 44px;
+  color: var(--blue-600);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+}
+
+.install-link:hover { background: var(--blue-50); }
+.auth-content .install-link { margin: 9px auto -8px; }
+.install-dialog {
+  width: min(438px, calc(100% - 28px));
+  max-height: calc(100dvh - 48px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: clamp(18px, 4vw, 25px);
+  border: none;
+  border-radius: 20px;
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  font-size: .92rem;
+  overscroll-behavior: contain;
+}
+.install-dialog::backdrop { background: #0e2a26a1; }
+.install-head { display: flex; align-items: center; gap: 12px; }
+.install-head h2 { font-size: 1.18rem; line-height: 1.2; }
+.install-head .icon-btn { margin-left: auto; flex-shrink: 0; }
+.install-dialog section, .install-dialog .btn { margin-top: 18px; }
+.install-dialog h3 { font-size: 1rem; margin-bottom: 4px; }
+.install-dialog p svg { vertical-align: text-bottom; }
+.phone-qr { text-align: center; margin-top: 12px; }
+.phone-qr a { font-weight: 650; overflow-wrap: anywhere; }
+.install-note {
+  margin-top: 18px;
+  padding: 12px;
+  color: var(--blue-700);
+  background: var(--blue-50);
+  border-radius: 10px;
+}
+@media (max-width: 859px) {
+  .settings-page > .page-header { gap: 4px; }
+  .settings-page .install-link { padding-left: 0; }
+  .auth-screen {
+    padding-block: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-bottom));
+  }
+  .auth-content .install-link { margin-top: 3px; }
+  .tabbar-inner { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .tab { min-height: 44px; justify-content: center; }
+  .tab-add { min-width: 50px; }
+  .app-content :is(input, textarea, select) { scroll-margin-bottom: 110px; }
+}
+@media (display-mode: standalone) {
+  .install-link { display: none; }
+  .tab, .tab-add, .btn { touch-action: manipulation; }
 }

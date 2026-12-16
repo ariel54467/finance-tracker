@@ -1,197 +1,116 @@
+<p align="center">
+  <img src="public/pwa-192.png" width="76" height="76" alt="">
+</p>
 
-# FinanceTracker
+<h1 align="center">FinanceTracker</h1>
 
-A personal finance tracker for managing money in **one currency or several** — pick yours from a catalogue of ~60, and the app only ever asks about those. Built with React + Vite and Firebase (Auth + Firestore).
+<p align="center">
+  Track spending across currencies and see how much you can spend each day after bills, repayments, and savings.
+</p>
+
+<p align="center">
+  <a href="https://financetracker-56832.web.app/"><strong>Open FinanceTracker</strong></a> ·
+  <a href="#install-on-your-phone">Install on your phone</a> ·
+  <a href="#run-locally">Run locally</a>
+</p>
+
+## What can I spend this month?
+
+The **Safe to spend** card on Home starts with your balance, adds income due this month, and subtracts upcoming bills, planned debt payments, earmarked funds, and the amount still needed for your savings target. Your remaining monthly budget sets the upper limit.
+
+For example, if you have $900 in the bank, $300 in bills due, and $100 left to save, you have $500 available. If your budget has only $240 left and there are 12 days to go, Home shows **$20 a day**.
 
 ## Features
 
-- **Auth** — email/password sign-up and sign-in, password recovery by email, and Google sign-in.
-- **Home** — total balance, income & expense for the selected period (Day / Week / Month / Year) and an Income-vs-Expense chart. With more than one currency, a toggle switches the whole view; with one, it stays out of the way.
-- **Add** — four transaction types:
-  - **Income** / **Expense** — pick an account + a custom category.
-  - **Transfer** — move money between two same-currency accounts (e.g. cash ↔ bank).
-  - **Exchange** — convert between two of your currencies; records both amounts and derives the rate. Hidden unless you keep more than one.
-- **Budget & alerts** — set a monthly spending limit per currency; Home shows a budget progress bar and warns when you near (≥80%) or exceed it.
-- **Savings goal** — set a monthly savings target per currency and track progress toward it.
-- **Debts** — informal debts with friends and family, both directions. Outstanding balances are derived from the ledger; the app works out a payoff order and tells you when each clears.
-- **Recurring bills & income** — rent, subscriptions, salary. Forecast-only by default: when one comes due, Home asks you to confirm it rather than writing it silently.
-- **Safe to spend** — what's genuinely free this month once bills, debt and your savings goal are set aside, and what that is per day.
-- **Coach** — your plan worked out from your own numbers, plus an optional AI chat for questions in your own words.
-- **Smart tips** — overspend and pace warnings, your biggest expense category, month-over-month trend, overdue debts, categories drifting above their own norm, and a concrete payoff plan.
-- **Insights** — expense-by-category donut, six-month cash-flow forecast, balance-over-time, income-vs-expense bars, net saved & savings rate.
-- **History** — the full ledger with search and filters by type, account, category and date. Transactions can be edited.
-- **Settings** — customizable **accounts** and **categories**, recurring bills, monthly budget, savings goals and per-category caps.
-- **Data & reset** in Settings offers a JSON export and a separate permanent reset. Sync all devices first. With an internet connection, type `RESET` to clear records in every currency, including budgets and preferences. Sign-in stays intact. Default categories and empty Cash and Bank accounts use the selected currency. JSON is for keeping a copy and there is no in-app import.
-- The dashboard and History use one live ledger. History displays 50 matches at a time and calculates totals across all matches, excluding debt and earmarked movements. Large ledgers may require more initial Firestore reads.
-- Mobile bottom navigation and a desktop sidebar.
+- **Accounts and currencies.** Track cash, bank accounts, and e-wallets. Transfer money between accounts or record both sides of a currency exchange. Combined balances use your latest recorded exchange rate for each pair, unless you set a rate in Settings.
+- **Transactions and history.** Log income and expenses, repeat frequent entries, or scan a receipt with optional AI. Search, edit, and filter transactions by date, account, category, and type.
+- **Budgets and bills.** Set monthly limits by currency and category. Home warns you at 80% of your monthly budget and asks you to confirm scheduled bills and income before adding them to the ledger.
+- **Savings and debts.** Set goals with deadlines, reserve money for a specific purpose, and track what you owe or have lent. See estimated payoff dates and how much to set aside each month.
+- **Insights and Coach.** Explore spending by category, compare income with expenses, and see a six-month cash flow forecast. The app calculates these figures in your browser, even with AI turned off.
 
-## How the advice works
+## Install on your phone
 
-Every figure is computed in plain JavaScript by the coach engine in
-`src/utils/coach.js` — payoff dates, safe-to-spend, the forecast, anomaly
-detection. It is pure, offline, and covered by tests.
+<a href="https://financetracker-56832.web.app/"><img align="right" src="public/phone-qr.png" width="148" height="148" alt="Scan to open FinanceTracker on your phone"></a>
 
-The AI never does arithmetic. It receives a snapshot in which every money figure
-is already calculated and preformatted, and its system instruction tells it to
-quote those strings verbatim and to say "I don't have that" rather than estimate.
-Advice built on an LLM's mental arithmetic about someone's debt is a liability,
-so the split is deliberate: **the engine decides the numbers, the AI only chooses
-which of them to say.** With AI off, unconfigured or rate-limited, the Coach page
-still shows the complete plan.
+[Open FinanceTracker](https://financetracker-56832.web.app/) on your phone or scan the QR code. You can also find the code under **Get the phone app** on the desktop sign-in screen and in Settings.
 
-### Debts and the ledger
+- **iPhone or iPad** — In Safari, tap **Share → Add to Home Screen**. Enable **Open as Web App** if shown, then tap **Add**.
+- **Android** — Tap **Install app** or open Chrome’s menu, choose **Install and create shortcut** or **Add to Home screen**, then tap **Install**.
 
-Debt movements are real transactions tagged with a `debtId`. Balances count them —
-the cash genuinely moves — but income and expense statistics do not. Borrowing
-from a friend is not income, and counting it would inflate your savings rate and
-mislead the budget. Debt movement is reported on its own, and the coach treats
-planned repayment as a commitment alongside bills.
+Open **Finance** from your home screen and sign in with the same email or Google account. Connect for the first load. After that, you can work with cached records offline. Pending changes sync when you reconnect.
 
-Recording a debt is two facts, not one: who owes what, and the cash that changed
-hands to create it. Lending Rp 500,000 takes it out of the account you choose and
-leaves it out of the month's expenses — you have not spent it, it is owed back to
-you. The cash movement is dated when you record it, so a month already reported on
-keeps the figures it reported; the money shows up from that day forward, which is
-also when it starts affecting what is safe to spend.
+<br clear="right">
 
-That opening movement carries `debtOpening: true` alongside its `debtId`. The debt's
-size is already its `principal`, so the outstanding calculation skips it — without
-the flag, lending Rp 500,000 would read as Rp 1,000,000 owed. Editing a debt never
-moves money again, and debts recorded before this existed are left exactly as they
-were.
+## Run locally
 
-## Run Locally
+FinanceTracker uses React, React Router, Recharts, Vite, and Firebase. Use npm with Node.js 22 (22.13 or later) or Node.js 24. If PowerShell blocks `npm.ps1`, use `npm.cmd` in place of `npm`.
 
-PowerShell may block `npm.ps1` on some Windows setups. If `npm` fails, use `npm.cmd`.
-
-```powershell
-npm.cmd install
-npm.cmd run dev
+```sh
+git clone https://github.com/ariel54467/finance-tracker.git
+cd finance-tracker
+npm ci
 ```
 
-## Firebase Setup
+### Preview with sample data
 
-1. In the [Firebase Console](https://console.firebase.google.com), create a project.
-2. **Authentication → Sign-in method**: enable **Email/Password** and **Google**.
-3. **Firestore Database**: create a database (production mode is fine — see rules below).
-4. **Project settings → Your apps**: register a **Web app** and copy the config values.
-5. Copy `.env.example` to `.env.local` and fill in the values:
-
-```env
-VITE_FIREBASE_API_KEY=...
-VITE_FIREBASE_AUTH_DOMAIN=...
-VITE_FIREBASE_PROJECT_ID=...
-VITE_FIREBASE_STORAGE_BUCKET=...
-VITE_FIREBASE_MESSAGING_SENDER_ID=...
-VITE_FIREBASE_APP_ID=...
+```sh
+node verify.local.mjs
 ```
 
-6. Restart the dev server after editing `.env.local`.
+Open [the dashboard](http://127.0.0.1:5234/) or [the mobile layouts](http://127.0.0.1:5234/small). This preview uses in-memory examples and needs no Firebase account. It’s for inspecting the interface only. Sign-in and saving records require the setup below.
 
-> Until these are filled in, the login screen shows a configuration notice and auth is disabled.
+### Connect your own Firebase project
 
-### Firestore security rules
+1. Create a project in the [Firebase console](https://console.firebase.google.com/) and register a web app.
+2. In **Authentication**, enable **Email/Password** and **Google**. For local Google sign-in, check that `localhost` appears under **Authorized domains**.
+3. Create the default Cloud Firestore database. In **Firestore Database → Rules**, publish the contents of [`firestore.rules`](firestore.rules) to your project. These rules limit each signed-in user to their own `users/{uid}` subtree.
+4. Copy [`.env.example`](.env.example) to `.env.local` and fill in all six `VITE_FIREBASE_*` values from the web app configuration in **Project settings**. Keep `.env.local` out of Git.
+5. Run `npm run dev` and open the local URL printed by Vite. Restart the server after changing `.env.local`.
 
-Each user only reads/writes their own data. Paste into **Firestore → Rules**:
+On first sign-in, FinanceTracker creates Cash and Bank accounts in the currency suggested by your browser locale, along with starter categories. You can change these in **Settings**.
 
-```
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
-    }
-  }
-}
-```
+### Development commands
 
-## Data model (Firestore)
+| Command | Purpose |
+| --- | --- |
+| `npm test` | Run the Vitest suite once |
+| `npm run test:watch` | Rerun tests as files change |
+| `npm run lint` | Check the code with ESLint |
+| `npm run build` | Create a production build in `dist/` |
+| `npm run preview` | Serve the production build locally to check the installable app |
 
-All data lives under `users/{uid}/…`:
+## Data and privacy
 
-- `accounts/{id}` — `{ name, currency, type, color, createdAt }` (`currency` is any code in `utils/currency.js`)
-- `categories/{id}` — `{ name, kind: "income"|"expense", color, emoji, createdAt }`
-- `transactions/{id}`:
-  - income/expense — `{ type, amount, currency, accountId, categoryId, note, date }`
-  - transfer — `{ type:"transfer", amount, currency, fromAccountId, toAccountId, note, date }`
-  - exchange — `{ type:"exchange", fromAccountId, fromCurrency, fromAmount, toAccountId, toCurrency, toAmount, rate, note, date }`
-  - a debt movement carries an extra `debtId`; the one that created the debt also carries `debtOpening: true`
-- `debts/{id}` — `{ person, direction: "owe"|"owed", principal, currency, dueDate, note, color, settledAt }`
-  (informal debts only — no interest, no minimum payment). Outstanding is derived from linked transactions.
-- `recurring/{id}` — `{ name, kind, amount, currency, accountId, categoryId, frequency: "weekly"|"monthly"|"yearly", dayOfMonth|weekday, startDate, endDate, active, lastPostedAt }`
-- `settings/preferences` — `{ currencies, budgets, savingsTargets, categoryBudgets, fxRates, regularIncomeCategories, aiEnabled, aiIncludeNotes }`
-  (`currencies` is the list the user picked; absent for older accounts, where it falls back to the currencies their accounts are held in)
+**Export and reset.** Sync every device and go online before using **Settings → Data & reset**. **Download JSON** exports all currencies and preferences. There is no in-app import. Typing `RESET` and confirming permanently clears records and preferences across all currencies. Your sign-in remains, and the app recreates starter categories and empty Cash and Bank accounts in the selected currency.
 
-Account balances are computed client-side from transactions. On first login, a starter set of categories is seeded, plus a Cash and a Bank account in the currency guessed from the browser locale.
+**Optional AI.** When you send a chat message, Firebase AI Logic sends Gemini your question and a financial summary that can include recent transactions, names of people linked to debts, and upcoming bills. Transaction notes stay out of the summary unless you opt in. Scanning a receipt sends a resized image, expense categories, and currency options to Gemini. Review the draft before saving.
 
-## Project structure
+<details>
+<summary><strong>How the ledger and calculations work</strong></summary>
 
-```
-src/
-  lib/firebase.js          Firebase init (auth, db, googleProvider)
-  lib/ai.js                Firebase AI Logic (Gemini) — chat, guardrails, error text
-  context/                 AuthContext, DataContext (live subscriptions + CRUD)
-  utils/                   currency, dates, finance (balances), advice (reactive tips),
-                           coach (debt/forecast/safe-to-spend engine), constants
-  components/              TabBar, CurrencyToggle, CurrencyPicker, PeriodSelector,
-                           TransactionList, Field, ColorSwatches, DebtForm,
-                           ProgressRing, ProtectedRoute
-  pages/                   Login, Home, AddTransaction, Insights, Debts, History,
-                           Coach, Settings
-```
+[DataContext](src/context/DataContext.jsx) subscribes to accounts, categories, transactions, debts, recurring entries, funds, goals, and `settings/preferences` under `users/{uid}`. Home and History share the full ledger. History shows 50 matches at a time and calculates totals across all matches.
 
-## Scripts
+[finance.js](src/utils/finance.js) derives balances from transactions. Debt and earmarked fund movements change account balances but stay out of ordinary income and expense totals. For example, lending a friend $50 reduces your cash balance by $50 and leaves your spending budget unchanged. The opening transaction carries `debtId` and `debtOpening: true` so the principal counts only once.
 
-```powershell
-npm.cmd run dev      # start dev server
-npm.cmd run build    # production build
-npm.cmd run lint     # eslint
-npm.cmd run preview  # preview the production build
-npm.cmd test         # run the money-math tests
-```
+[coach.js](src/utils/coach.js) calculates spending estimates, debt plans, savings progress, and forecasts. [ai.js](src/lib/ai.js) instructs Gemini to quote the precomputed figures when answering questions.
 
-## Deploy
+</details>
 
-```powershell
-npm.cmd run deploy           # build + deploy the site
-npm.cmd run deploy:preview   # build + deploy to a temporary preview URL
-npm.cmd run deploy:rules     # push firestore.rules only
-npm.cmd run deploy:all       # site + Firestore rules together
-```
+## Deploy to Firebase
 
-`firebase-tools` is a devDependency, so these need no global install and no `npx`.
-Sign in once with `npm.cmd run fb:login`.
+> **Check the target project first.** [`.firebaserc`](.firebaserc) defaults to `financetracker-56832`. Changing `.env.local` changes the app’s connection, but the Firebase CLI uses its own project selection. For a fork, replace the default project ID with yours before running any commands below. Update the [install link](src/components/InstallApp.jsx) and [phone QR code](public/phone-qr.png) to point to your site too.
 
-`deploy` is deliberately hosting-only. Use `deploy:all` when you actually intend
-to push `firestore.rules` — it overwrites whatever rules are live.
+The Firebase CLI is included in the development dependencies. Run `npm run fb:login` once, then choose the command for your deployment.
 
-## AI chat setup (optional)
+| Command | What it publishes |
+| --- | --- |
+| `npm run deploy:preview` | A build on a temporary Hosting preview channel |
+| `npm run deploy` | A production build on Firebase Hosting |
+| `npm run deploy:rules` | Firestore rules only, replacing the live rules |
+| `npm run deploy:all` | Hosting, Firestore rules, and indexes configured in [`firebase.json`](firebase.json) |
 
-The Coach page works fully without this — the setup below only adds the chat box.
+### Enable AI chat and receipt scanning
 
-1. Accept Google's [Generative Language API terms](https://console.cloud.google.com/terms/generative-language-api?project=financetracker-56832)
-   in a browser, signed in as **the same Google account the Firebase CLI uses**
-   (check with `npm.cmd exec -- firebase login:list`). Step 2 fails with
-   `TOS_REQUIRED` until this is done, and accepting it on a different account
-   fails in exactly the same way.
-
-2. Provision Firebase AI Logic once (this enables the Gemini Developer API):
-
-```powershell
-npm.cmd run fb:ai
-```
-
-Without it the SDK returns `PERMISSION_DENIED`.
-
-3. Open **Coach** in the app and press **Turn on AI chat**.
-
-The model is `gemini-3.7-flash` (free tier, no billing required), set in
-`src/lib/ai.js`. Transaction notes are withheld by default; there is a toggle on
-the Coach page to include them.
-
-> **Before deploying publicly, set up [App Check](https://firebase.google.com/docs/app-check/web/recaptcha-enterprise-provider).**
-> Your Firebase config ships in the public JS bundle. Without App Check anyone can
-> extract it and spend your Gemini quota. Firebase documents App Check as a
-> requirement for using AI Logic safely.
-
-
+1. With the same Google account you used for the CLI, review the [Generative Language API terms](https://console.cloud.google.com/terms/generative-language-api) for your project. If setup reports `TOS_REQUIRED`, that account needs to accept the terms before you can continue.
+2. Run `npm run fb:ai` to configure Firebase AI Logic with the Gemini Developer API. Before public deployment, configure [Firebase App Check](https://firebase.google.com/docs/app-check/web/recaptcha-enterprise-provider) to help protect your AI quota.
+3. In FinanceTracker, choose **Coach → Turn on AI chat**. This also enables **Scan a receipt** when adding an expense.
